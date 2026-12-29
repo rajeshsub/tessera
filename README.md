@@ -1,5 +1,7 @@
 # Tessera
 
+[![CI](https://github.com/rajeshsub/tessera/actions/workflows/ci.yml/badge.svg)](https://github.com/rajeshsub/tessera/actions/workflows/ci.yml)
+
 A free, open-source TOTP and HOTP authenticator for Android. Privacy-absolute: zero data
 collection, zero trackers, zero unnecessary permissions. Your secrets stay on your device,
 encrypted with a key only you hold.
