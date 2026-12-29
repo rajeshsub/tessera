@@ -1,6 +1,9 @@
 # Pinned hook versions. These MUST match the versions enforced in CI (.github/workflows/ci.yml).
 # Install locally with: pre-commit install   (bootstrap does this for you)
 minimum_pre_commit_version: "3.5.0"
+# `pre-commit install` sets up both; a clone from before the push hook needs it run once more.
+default_install_hook_types: [pre-commit, pre-push]
+default_stages: [pre-commit]
 
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
@@ -39,3 +42,11 @@ repos:
         language: script
         pass_filenames: false
         types_or: [kotlin]
+
+      - id: unit-tests
+        name: Android Lint and unit tests (gradle)
+        entry: ./gradlew lintFossDebug testFossDebugUnitTest
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]
