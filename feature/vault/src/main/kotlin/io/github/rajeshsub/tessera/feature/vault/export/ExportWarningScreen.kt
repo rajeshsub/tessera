@@ -28,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import io.github.rajeshsub.tessera.feature.vault.backup.openToReplace
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -43,9 +44,7 @@ fun ExportWarningScreen(
             ActivityResultContracts.CreateDocument("text/plain"),
         ) { uri ->
             if (uri != null) {
-                context.contentResolver.openOutputStream(uri)?.let {
-                    viewModel.exportPlaintext(it)
-                }
+                viewModel.exportPlaintext { context.contentResolver.openToReplace(uri) }
             }
         }
 

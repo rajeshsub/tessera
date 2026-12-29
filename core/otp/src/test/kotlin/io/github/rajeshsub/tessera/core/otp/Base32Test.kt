@@ -62,4 +62,8 @@ class Base32Test {
     @Test fun encode3() = assertEquals("MZXW6===", Base32.encode("foo".toByteArray()))
 
     @Test fun encodeFull() = assertEquals("MZXW6YTBOI======", Base32.encode("foobar".toByteArray()))
+
+    @Test fun decodeIgnoresTheSpacesAndHyphensThatSitesPrint() {
+        assertArrayEquals(Base32.decode("JBSWY3DPEHPK3PXP"), Base32.decode(" jbsw-y3dp ehpk\t3pxp\n"))
+    }
 }

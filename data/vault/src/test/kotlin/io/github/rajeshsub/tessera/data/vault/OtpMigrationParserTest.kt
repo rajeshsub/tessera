@@ -8,93 +8,133 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.net.URLDecoder
+import java.util.Base64
+import java.util.Random
 
 class OtpMigrationParserTest {
-    // Proto payload: TOTP / alice@example.com / issuer=Example / secret=Hello!(72,101,108,108,111,33)
-    private val totpUrl =
-        "otpauth-migration://offline?data=" +
-            "CigKBkhlbGxvIRIRYWxpY2VAZXhhbXBsZS5jb20aB0V4YW1wbGUoAjAB"
+    private fun batch(link: String) = (OtpMigrationParser.read(link) as MigrationRead.Batch).batch
 
-    // Proto payload: HOTP / bob / secret=Hello! / counter=5
-    private val hotpUrl =
-        "otpauth-migration://offline?data=ChEKBkhlbGxvIRIDYm9iKAE4BQ%3D%3D"
+    private fun account(entry: ByteArray) = batch(exportLink(entry)).accounts.single()
 
-    @Test fun parsesTotpLabel() {
-        assertEquals("alice@example.com", OtpMigrationParser.parse(totpUrl)[0].label)
+    /** The sample from the README of github.com/dim13/otpauth, so not made by us. */
+    @Test fun readsASampleMadeBySomeoneElse() {
+        val sample =
+            "otpauth-migration://offline?data=CjEKCkhlbGxvId6tvu8SGEV4YW1wbGU6YWxpY2VAZ29vZ2xlLmNvbRoHRXhhbXBsZTAC"
+        val account = batch(sample).accounts.single()
+        assertEquals(OtpType.TOTP, account.type)
+        assertEquals("Example", account.issuer)
+        assertEquals("Example:alice@google.com", account.label)
+        assertEquals(6, account.digits)
+        assertEquals(OtpAlgorithm.SHA1, account.algorithm)
+        assertEquals("48656c6c6f21deadbeef", account.secret.joinToString("") { "%02x".format(it) })
     }
 
-    @Test fun parsesTotpIssuer() {
-        assertEquals("Example", OtpMigrationParser.parse(totpUrl)[0].issuer)
+    @Test fun ordinaryAccountIsTimeBasedWithSixDigits() {
+        val account = account(exportEntry())
+        assertEquals(OtpType.TOTP, account.type)
+        assertEquals(6, account.digits)
+        assertEquals(30, account.period)
+        assertEquals("alice@example.org", account.label)
+        assertEquals("Example", account.issuer)
+        assertArrayEquals("Hello!".toByteArray(), account.secret)
     }
 
-    @Test fun parsesTotpType() {
-        assertEquals(OtpType.TOTP, OtpMigrationParser.parse(totpUrl)[0].type)
+    @Test fun digitsAndTypeAreNotMixedUp() {
+        val eightDigits = account(exportEntry(digits = EIGHT_DIGITS, type = TOTP))
+        assertEquals(8 to OtpType.TOTP, eightDigits.digits to eightDigits.type)
+        val counterBased = account(exportEntry(digits = SIX_DIGITS, type = HOTP, counter = 5))
+        assertEquals(6 to OtpType.HOTP, counterBased.digits to counterBased.type)
+        assertEquals(5L, counterBased.counter)
     }
 
-    @Test fun parsesTotpSecret() {
-        assertArrayEquals(
-            byteArrayOf(72, 101, 108, 108, 111, 33),
-            OtpMigrationParser.parse(totpUrl)[0].secret,
+    @Test fun algorithmIsKept() = assertEquals(OtpAlgorithm.SHA256, account(exportEntry(algorithm = SHA256)).algorithm)
+
+    @Test fun emptyIssuerIsNoIssuer() = assertNull(account(exportEntry(issuer = "")).issuer)
+
+    @Test fun everyAccountGetsItsOwnId() {
+        val accounts = batch(exportLink(exportEntry(), exportEntry())).accounts
+        assertNotEquals(accounts[0].id, accounts[1].id)
+    }
+
+    @Test fun entriesItCannotUseAreNamedNotDropped() {
+        val batch =
+            batch(
+                exportLink(
+                    exportEntry(name = "good"),
+                    exportEntry(name = "no key", key = ByteArray(0)),
+                    exportEntry(name = "md5", algorithm = MD5),
+                    exportEntry(name = "digits", digits = 9),
+                    exportEntry(name = "type", type = 0),
+                    exportEntry(name = "counter", type = HOTP, counter = -1),
+                ),
+            )
+        assertEquals(listOf("good"), batch.accounts.map { it.label })
+        assertEquals(
+            listOf(
+                RefusedEntry("no key", RefusedReason.NO_KEY),
+                RefusedEntry("md5", RefusedReason.ALGORITHM),
+                RefusedEntry("digits", RefusedReason.DIGITS),
+                RefusedEntry("type", RefusedReason.TYPE),
+                RefusedEntry("counter", RefusedReason.COUNTER),
+            ),
+            batch.refused,
         )
     }
 
-    @Test fun totpDefaultsAlgorithmSha1() {
-        assertEquals(OtpAlgorithm.SHA1, OtpMigrationParser.parse(totpUrl)[0].algorithm)
+    @Test fun partNumbersAreRead() {
+        val batch = batch(exportLink(exportEntry(), size = 3, index = 1, id = -5))
+        assertEquals(Triple(3, 1, -5), Triple(batch.size, batch.index, batch.id))
     }
 
-    @Test fun totpDefaultsSixDigits() {
-        assertEquals(6, OtpMigrationParser.parse(totpUrl)[0].digits)
+    @Test fun otherTextIsNotAnExport() {
+        listOf("", "otpauth://totp/x?secret=ABC", "https://example.org").forEach {
+            assertEquals(MigrationRead.NotAnExport, OtpMigrationParser.read(it))
+        }
     }
 
-    @Test fun totpDefaultPeriod30() {
-        assertEquals(30, OtpMigrationParser.parse(totpUrl)[0].period)
+    @Test fun brokenExportsAreUnreadable() {
+        val lengthPastTheEnd = byteArrayOf(0x0A, 0x7F, 1)
+        val negativeLength = ProtoWriter().number(1, 0).build() + byteArrayOf(0x12, -1, -1, -1, -1, 0x0F)
+        val endlessNumber = ByteArray(40) { -1 }
+        val unknownWireType = byteArrayOf(0x0B)
+        listOf(
+            "otpauth-migration://offline",
+            "otpauth-migration://offline?data=",
+            "otpauth-migration://offline?data=!!!bad!!!",
+            "otpauth-migration://offline?data=%ZZ",
+            linkFor(lengthPastTheEnd),
+            linkFor(negativeLength),
+            linkFor(endlessNumber),
+            linkFor(unknownWireType),
+            exportLink(),
+            exportLink(exportEntry(), size = 3, index = 3),
+            exportLink(exportEntry(), size = 0),
+            exportLink(exportEntry(), size = 1_000_000),
+        ).forEach { assertEquals(it, MigrationRead.Unreadable, OtpMigrationParser.read(it)) }
     }
 
-    @Test fun totpDefaultCounterZero() {
-        assertEquals(0L, OtpMigrationParser.parse(totpUrl)[0].counter)
-    }
-
-    @Test fun parsedAccountHasNonBlankId() {
-        assertTrue(OtpMigrationParser.parse(totpUrl)[0].id.isNotBlank())
-    }
-
-    @Test fun eachParseGetsUniqueId() {
-        val a = OtpMigrationParser.parse(totpUrl)[0]
-        val b = OtpMigrationParser.parse(totpUrl)[0]
-        assertNotEquals(a.id, b.id)
-    }
-
-    @Test fun parsesHotpType() {
-        assertEquals(OtpType.HOTP, OtpMigrationParser.parse(hotpUrl)[0].type)
-    }
-
-    @Test fun parsesHotpLabel() {
-        assertEquals("bob", OtpMigrationParser.parse(hotpUrl)[0].label)
-    }
-
-    @Test fun parsesHotpNullIssuer() {
-        assertNull(OtpMigrationParser.parse(hotpUrl)[0].issuer)
-    }
-
-    @Test fun parsesHotpCounter() {
-        assertEquals(5L, OtpMigrationParser.parse(hotpUrl)[0].counter)
-    }
-
-    @Test fun nonMigrationUrlReturnsEmpty() {
-        assertTrue(OtpMigrationParser.parse("otpauth://totp/test?secret=ABC").isEmpty())
-    }
-
-    @Test fun emptyStringReturnsEmpty() {
-        assertTrue(OtpMigrationParser.parse("").isEmpty())
-    }
-
-    @Test fun emptyDataParamReturnsEmpty() {
-        assertTrue(OtpMigrationParser.parse("otpauth-migration://offline?data=").isEmpty())
-    }
-
-    @Test fun malformedBase64ReturnsEmpty() {
-        assertTrue(
-            OtpMigrationParser.parse("otpauth-migration://offline?data=!!!bad!!!").isEmpty(),
-        )
+    /** Hostile codes: whatever the bytes, it answers, and soon. */
+    @Test(timeout = 20_000)
+    fun damagedExportsNeverCrashOrHang() {
+        val random = Random(20261229)
+        val good =
+            java.util.Base64.getDecoder().decode(
+                URLDecoder.decode(
+                    exportLink(exportEntry(), exportEntry(type = HOTP)).substringAfter("data="),
+                    "UTF-8",
+                ),
+            )
+        repeat(200_000) {
+            val bytes = good.copyOf(random.nextInt(good.size + 1))
+            repeat(random.nextInt(4)) {
+                if (bytes.isNotEmpty()) {
+                    bytes[random.nextInt(bytes.size)] =
+                        random.nextInt().toByte()
+                }
+            }
+            val read = OtpMigrationParser.read(linkFor(bytes))
+            assertTrue(read is MigrationRead.Batch || read == MigrationRead.Unreadable)
+        }
     }
 }

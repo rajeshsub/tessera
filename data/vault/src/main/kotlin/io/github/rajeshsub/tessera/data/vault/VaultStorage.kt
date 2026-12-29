@@ -37,6 +37,8 @@ internal class VaultStorage(
         writeAtomic(VaultFormat.encode(header, ciphertext))
     }
 
+    fun replaceWith(bytes: ByteArray) = writeAtomic(bytes)
+
     private fun writeAtomic(bytes: ByteArray) {
         val tmp = File(file.parentFile, "${file.name}.tmp")
         tmp.writeBytes(bytes)

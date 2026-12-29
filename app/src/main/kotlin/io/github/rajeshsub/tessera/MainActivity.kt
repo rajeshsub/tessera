@@ -4,6 +4,8 @@ import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.fragment.app.FragmentActivity
 import dagger.hilt.android.AndroidEntryPoint
@@ -24,13 +26,15 @@ class MainActivity : FragmentActivity() {
         )
         setContent {
             TesseraTheme {
-                TesseraNavGraph(modifier = Modifier.fillMaxSize())
+                val isUnlocked by vaultRepository.isUnlocked.collectAsState()
+                TesseraNavGraph(isUnlocked = isUnlocked, modifier = Modifier.fillMaxSize())
             }
         }
     }
 
     override fun onStop() {
         super.onStop()
-        vaultRepository.lock()
+        // Turning the phone also stops the activity, but nobody has left the app.
+        if (!isChangingConfigurations) vaultRepository.lock()
     }
 }

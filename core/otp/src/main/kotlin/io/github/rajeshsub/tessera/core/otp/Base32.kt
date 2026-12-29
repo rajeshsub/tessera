@@ -11,7 +11,7 @@ object Base32 {
         }
 
     fun decode(input: String): ByteArray {
-        val cleaned = input.replace(" ", "").uppercase().trimEnd('=')
+        val cleaned = input.filterNot { it.isWhitespace() || it == '-' }.uppercase().trimEnd('=')
         if (cleaned.isEmpty()) return byteArrayOf()
 
         val out = ByteArray(cleaned.length * 5 / 8)

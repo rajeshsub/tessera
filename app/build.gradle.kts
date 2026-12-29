@@ -18,6 +18,9 @@ android {
         buildConfig = true
     }
 
+    // Compressed code makes the download about a third of the size.
+    packaging.dex.useLegacyPackaging = true
+
     flavorDimensions += "dist"
     productFlavors {
         create("foss") {
@@ -28,7 +31,14 @@ android {
         }
     }
 
+    testOptions.unitTests.isIncludeAndroidResources = true
+
     buildTypes {
+        // Installs beside a release and never replaces it, because each keeps its own vault.
+        debug {
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
+        }
         release {
             isMinifyEnabled = false
         }
@@ -62,6 +72,9 @@ dependencies {
     debugImplementation(libs.compose.ui.test.manifest)
 
     testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(libs.compose.ui.test.junit4)
 
     androidTestImplementation(platform(libs.compose.bom))
     androidTestImplementation(libs.androidx.test.ext.junit)

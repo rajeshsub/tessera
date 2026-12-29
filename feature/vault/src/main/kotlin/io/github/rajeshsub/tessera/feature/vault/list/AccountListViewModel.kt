@@ -5,8 +5,10 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.rajeshsub.tessera.core.model.Account
 import io.github.rajeshsub.tessera.core.model.OtpType
+import io.github.rajeshsub.tessera.core.model.problem
 import io.github.rajeshsub.tessera.core.otp.TotpGenerator
 import io.github.rajeshsub.tessera.data.vault.PrefsRepository
+import io.github.rajeshsub.tessera.data.vault.VaultLockedException
 import io.github.rajeshsub.tessera.data.vault.VaultRepository
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -20,6 +22,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.io.IOException
 import javax.inject.Inject
 
 data class AccountListItem(
@@ -27,6 +30,8 @@ data class AccountListItem(
     val currentCode: String,
     val secondsRemaining: Int,
     val isRevealed: Boolean,
+    /** Saved by an earlier version, without a check. It shows a message in place of a code. */
+    val isBroken: Boolean = false,
 )
 
 @HiltViewModel
@@ -35,13 +40,9 @@ class AccountListViewModel
     constructor(
         val vaultRepository: VaultRepository,
         private val prefsRepository: PrefsRepository,
+        private val clipboard: CodeClipboard,
     ) : ViewModel() {
         sealed interface UiEffect {
-            data class CopyToClipboard(
-                val code: String,
-                val timeoutMs: Long,
-            ) : UiEffect
-
             data class ShowSnackbar(
                 val message: String,
             ) : UiEffect
@@ -65,6 +66,9 @@ class AccountListViewModel
                     rebuildItems(accounts)
                 }
             }
+            viewModelScope.launch {
+                vaultRepository.isUnlocked.collect { unlocked -> if (!unlocked) revealedIds.clear() }
+            }
             // Live countdown ticker. Gated on UI subscription so it only runs while
             // the list is observed; without subscribers it stays idle (and unit tests
             // that merely read items.value do not spin runTest's scheduler forever).
@@ -83,32 +87,33 @@ class AccountListViewModel
 
         private fun rebuildItems(accounts: List<Account>) {
             val nowSec = System.currentTimeMillis() / 1_000L
-            _items.value =
-                accounts.map { account ->
-                    val code =
-                        if (account.type == OtpType.TOTP) {
-                            TotpGenerator.generate(
-                                account.secret,
-                                nowSec,
-                                account.digits,
-                                account.period,
-                                account.algorithm,
-                            )
-                        } else {
-                            ""
-                        }
-                    AccountListItem(
-                        account = account,
-                        currentCode = code,
-                        secondsRemaining =
-                            if (account.type == OtpType.TOTP) {
-                                TotpGenerator.secondsRemaining(nowSec, account.period)
-                            } else {
-                                0
-                            },
-                        isRevealed = account.id in revealedIds,
-                    )
-                }
+            _items.value = accounts.map { itemFor(it, nowSec) }
+        }
+
+        private fun itemFor(
+            account: Account,
+            nowSec: Long,
+        ): AccountListItem {
+            val isBroken = account.problem() != null
+            val showsCode = !isBroken && account.type == OtpType.TOTP
+            return AccountListItem(
+                account = account,
+                currentCode =
+                    if (showsCode) {
+                        TotpGenerator.generate(
+                            account.secret,
+                            nowSec,
+                            account.digits,
+                            account.period,
+                            account.algorithm,
+                        )
+                    } else {
+                        ""
+                    },
+                secondsRemaining = if (showsCode) TotpGenerator.secondsRemaining(nowSec, account.period) else 0,
+                isRevealed = account.id in revealedIds,
+                isBroken = isBroken,
+            )
         }
 
         fun toggleReveal(accountId: String) {
@@ -121,38 +126,49 @@ class AccountListViewModel
         }
 
         fun copyCode(accountId: String) {
-            viewModelScope.launch {
-                val item = _items.value.find { it.account.id == accountId } ?: return@launch
-                val code =
-                    if (item.account.type == OtpType.HOTP) {
-                        vaultRepository.advanceHotpCounter(accountId)
-                    } else {
-                        item.currentCode
-                    }
-                val timeoutSeconds = prefsRepository.clipboardTimeoutSeconds.first()
-                _effects.send(UiEffect.CopyToClipboard(code, timeoutSeconds * 1_000L))
+            val item = _items.value.find { it.account.id == accountId } ?: return
+            if (item.account.type == OtpType.HOTP) {
+                advanceHotp(accountId)
+            } else {
+                viewModelScope.launch { copy(item.currentCode) }
             }
         }
 
         fun advanceHotp(accountId: String) {
-            viewModelScope.launch {
-                try {
-                    val code = vaultRepository.advanceHotpCounter(accountId)
-                    revealedIds.add(accountId)
-                    rebuildItems(vaultRepository.accounts.value)
-                    val timeoutSeconds = prefsRepository.clipboardTimeoutSeconds.first()
-                    _effects.send(UiEffect.CopyToClipboard(code, timeoutSeconds * 1_000L))
-                } catch (
-                    @Suppress("TooGenericExceptionCaught", "SwallowedException") e: Exception,
-                ) {
-                    _effects.send(UiEffect.ShowSnackbar("Failed to generate code"))
-                }
+            change("No code was made") {
+                val code = vaultRepository.advanceHotpCounter(accountId)
+                revealedIds.add(accountId)
+                rebuildItems(vaultRepository.accounts.value)
+                copy(code)
             }
         }
 
         fun deleteAccount(accountId: String) {
+            change("Nothing was deleted") { vaultRepository.deleteAccount(accountId) }
+        }
+
+        private suspend fun copy(code: String) {
+            val seconds = prefsRepository.clipboardTimeoutSeconds.first()
+            clipboard.copy(code, clearAfterMs = seconds * 1_000L)
+            _effects.send(UiEffect.ShowSnackbar("Code copied - clears in ${seconds}s"))
+        }
+
+        private fun change(
+            failure: String,
+            work: suspend () -> Unit,
+        ) {
             viewModelScope.launch {
-                vaultRepository.deleteAccount(accountId)
+                try {
+                    work()
+                } catch (
+                    @Suppress("SwallowedException") e: VaultLockedException,
+                ) {
+                    _effects.send(UiEffect.ShowSnackbar("$failure, because Tessera locked first."))
+                } catch (
+                    @Suppress("SwallowedException") e: IOException,
+                ) {
+                    _effects.send(UiEffect.ShowSnackbar("$failure, because the phone couldn't save. Is it full?"))
+                }
             }
         }
 

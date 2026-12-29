@@ -5,9 +5,11 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.rajeshsub.tessera.data.vault.OtpAuthUriExporter
 import io.github.rajeshsub.tessera.data.vault.VaultRepository
+import io.github.rajeshsub.tessera.data.vault.awaitUnlocked
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.OutputStream
 import javax.inject.Inject
 
@@ -28,9 +30,19 @@ class ExportViewModel
         private val _effects = Channel<UiEffect>(capacity = Channel.BUFFERED)
         val effects = _effects.receiveAsFlow()
 
-        fun exportPlaintext(outputStream: OutputStream) {
+        /**
+         * Choosing a file leaves the app, which locks the vault. So this waits until it is open
+         * again: written before that, the file would be empty.
+         */
+        fun exportPlaintext(openFile: () -> OutputStream?) {
             viewModelScope.launch {
+                // Not for ever: a file of plain keys must not appear at an unlock hours later.
+                if (withTimeoutOrNull(MAX_WAIT_MS) { vaultRepository.awaitUnlocked() } == null) {
+                    _effects.send(UiEffect.Error("Nothing was exported, because Tessera stayed locked"))
+                    return@launch
+                }
                 runCatching {
+                    val outputStream = checkNotNull(openFile()) { "The file can't be opened" }
                     val uris =
                         vaultRepository.accounts.value
                             .joinToString("\n") { OtpAuthUriExporter.build(it) }
@@ -40,5 +52,9 @@ class ExportViewModel
                     _effects.send(UiEffect.Error("Export failed"))
                 }
             }
+        }
+
+        private companion object {
+            const val MAX_WAIT_MS = 120_000L
         }
     }
