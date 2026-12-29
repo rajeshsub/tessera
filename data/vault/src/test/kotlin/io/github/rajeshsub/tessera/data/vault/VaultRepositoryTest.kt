@@ -52,9 +52,9 @@ class VaultRepositoryTest {
             assertTrue(repo.accounts.value.isEmpty())
         }
 
-    @Test fun unlockReturnsFalseWhenNoVault() =
+    @Test fun unlockWithoutAVaultOpensNothing() =
         runTest {
-            assertFalse(makeRepo().unlock(charArrayOf('p')))
+            assertEquals(UnlockResult.UNREADABLE, makeRepo().unlock(charArrayOf('p')))
         }
 
     @Test fun lockClearsState() =
@@ -71,7 +71,7 @@ class VaultRepositoryTest {
             val repo = makeRepo()
             repo.createVault(charArrayOf('p'))
             repo.lock()
-            assertTrue(repo.unlock(charArrayOf('p')))
+            assertEquals(UnlockResult.UNLOCKED, repo.unlock(charArrayOf('p')))
             assertTrue(repo.isUnlocked.value)
         }
 

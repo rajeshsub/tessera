@@ -1,11 +1,5 @@
 package io.github.rajeshsub.tessera.feature.vault.list
 
-import android.content.ClipData
-import android.content.ClipDescription
-import android.content.ClipboardManager
-import android.content.Context
-import android.os.Build
-import android.os.PersistableBundle
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,12 +39,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import io.github.rajeshsub.tessera.core.model.OtpType
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Suppress("LongMethod")
@@ -59,24 +50,14 @@ fun AccountListScreen(
     onNavigateToAdd: () -> Unit,
     onNavigateToEdit: (String) -> Unit,
     onNavigateToSettings: () -> Unit,
-    onLocked: () -> Unit,
     viewModel: AccountListViewModel = hiltViewModel(),
 ) {
     val items by viewModel.items.collectAsState()
-    val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
 
     LaunchedEffect(Unit) {
         viewModel.effects.collect { effect ->
             when (effect) {
-                is AccountListViewModel.UiEffect.CopyToClipboard -> {
-                    copyToClipboard(context, effect.code)
-                    launch {
-                        delay(effect.timeoutMs)
-                        clearClipboard(context)
-                    }
-                    snackbar.showSnackbar("Code copied - clears in ${effect.timeoutMs / 1_000}s")
-                }
                 is AccountListViewModel.UiEffect.ShowSnackbar ->
                     snackbar.showSnackbar(effect.message)
             }
@@ -88,10 +69,7 @@ fun AccountListScreen(
             TopAppBar(
                 title = { Text("Tessera") },
                 actions = {
-                    IconButton(onClick = {
-                        viewModel.lock()
-                        onLocked()
-                    }) { Icon(Icons.Default.Lock, "Lock") }
+                    IconButton(onClick = viewModel::lock) { Icon(Icons.Default.Lock, "Lock") }
                     IconButton(onClick = onNavigateToSettings) {
                         Icon(Icons.Default.Settings, "Settings")
                     }
@@ -162,7 +140,13 @@ private fun AccountItem(
 
             Spacer(Modifier.height(8.dp))
 
-            if (account.type == OtpType.TOTP) {
+            if (item.isBroken) {
+                Text(
+                    "This account can't make codes. Its key or settings are not valid.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            } else if (account.type == OtpType.TOTP) {
                 val code = if (item.isRevealed) item.currentCode else "••••••"
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -203,29 +187,5 @@ private fun AccountItem(
                 }
             }
         }
-    }
-}
-
-private fun copyToClipboard(
-    context: Context,
-    text: String,
-) {
-    val cm = context.getSystemService(ClipboardManager::class.java)
-    val clip =
-        ClipData.newPlainText("OTP", text).also { data ->
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                data.description.extras =
-                    PersistableBundle().apply {
-                        putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
-                    }
-            }
-        }
-    cm.setPrimaryClip(clip)
-}
-
-private fun clearClipboard(context: Context) {
-    val cm = context.getSystemService(ClipboardManager::class.java)
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-        cm.clearPrimaryClip()
     }
 }

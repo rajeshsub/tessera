@@ -3,8 +3,6 @@ package io.github.rajeshsub.tessera.data.vault
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import java.io.File
-import java.nio.ByteBuffer
-import java.nio.CharBuffer
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -69,7 +67,7 @@ open class BiometricKeystore(
         cipher: Cipher,
         password: CharArray,
     ) {
-        val passwordBytes = Charsets.UTF_8.encode(CharBuffer.wrap(password)).array()
+        val passwordBytes = PassphraseBytes.encode(password)
         val ciphertext = cipher.doFinal(passwordBytes)
         val iv = cipher.iv
         val tmp = File(encFile.parentFile, "${encFile.name}.tmp")
@@ -86,9 +84,7 @@ open class BiometricKeystore(
         val ivLen = data[0].toInt() and 0xFF
         val ciphertext = data.copyOfRange(1 + ivLen, data.size)
         val plaintext = cipher.doFinal(ciphertext)
-        val chars = Charsets.UTF_8.decode(ByteBuffer.wrap(plaintext)).array()
-        plaintext.fill(0)
-        return chars
+        return PassphraseBytes.decode(plaintext).also { plaintext.fill(0) }
     }
 
     fun deleteEnrollment() {

@@ -69,14 +69,39 @@ class OtpAuthUriTest {
 
     @Test fun returnsNullOnUnknownType() = assertNull(OtpAuthUri.parse("otpauth://steam/alice?secret=JBSWY3DPEHPK3PXP"))
 
-    @Test fun fallsBackToDefaultsOnInvalidNumbers() {
-        // digits/period/counter with non-numeric strings -> toIntOrNull/toLongOrNull returns null -> defaults used
-        val p =
-            OtpAuthUri.parse(
-                "otpauth://totp/alice?secret=JBSWY3DPEHPK3PXP&digits=abc&period=xyz&counter=notanumber",
-            )!!
+    @Test fun usesDefaultsOnlyForWhatIsAbsent() {
+        val p = OtpAuthUri.parse("otpauth://totp/alice?secret=JBSWY3DPEHPK3PXP&digits=&period=")!!
         assertEquals(6, p.digits)
         assertEquals(30, p.period)
-        assertEquals(0L, p.counter)
+    }
+
+    @Test fun refusesWhatItDoesNotKnowWithTheReason() {
+        val base = "otpauth://totp/alice?secret=JBSWY3DPEHPK3PXP"
+        val cases =
+            mapOf(
+                "https://example.org" to OtpUriRefusal.NOT_AN_ACCOUNT,
+                "otpauth://steam/alice?secret=JBSWY3DPEHPK3PXP" to OtpUriRefusal.NOT_AN_ACCOUNT,
+                "otpauth://totp/%ZZ?secret=JBSWY3DPEHPK3PXP" to OtpUriRefusal.NOT_AN_ACCOUNT,
+                "otpauth://totp/alice" to OtpUriRefusal.NO_KEY,
+                "otpauth://totp/alice?secret=" to OtpUriRefusal.NO_KEY,
+                "otpauth://totp/alice?secret=1111" to OtpUriRefusal.BAD_KEY,
+                "$base&algorithm=MD5" to OtpUriRefusal.ALGORITHM,
+                "$base&digits=9" to OtpUriRefusal.DIGITS,
+                "$base&digits=six" to OtpUriRefusal.DIGITS,
+                "$base&period=0" to OtpUriRefusal.PERIOD,
+                "$base&period=soon" to OtpUriRefusal.PERIOD,
+                "otpauth://hotp/alice?secret=JBSWY3DPEHPK3PXP&counter=-1" to OtpUriRefusal.COUNTER,
+            )
+        cases.forEach { (uri, reason) -> assertEquals(uri, OtpUriResult.Refused(reason), OtpAuthUri.read(uri)) }
+    }
+
+    @Test fun plusSignInTheNameStaysAPlusSign() {
+        val p = OtpAuthUri.parse("otpauth://totp/me+shop@example.org?secret=JBSWY3DPEHPK3PXP&issuer=My+Shop")!!
+        assertEquals("me+shop@example.org", p.label)
+        assertEquals("My Shop", p.issuer)
+    }
+
+    @Test fun schemeAndTypeInCapitals() {
+        assertEquals("alice", OtpAuthUri.parse("OTPAUTH://TOTP/alice?SECRET=JBSWY3DPEHPK3PXP")!!.label)
     }
 }

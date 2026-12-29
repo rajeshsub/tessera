@@ -58,6 +58,7 @@ fun UnlockScreen(
     viewModel: UnlockViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsState()
+    val awaitsBackupPassphrase by viewModel.awaitsBackupPassphrase.collectAsState()
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     var password by remember { mutableStateOf("") }
@@ -92,7 +93,11 @@ fun UnlockScreen(
             Text("Tessera", style = MaterialTheme.typography.headlineLarge)
             Spacer(Modifier.height(8.dp))
             Text(
-                if (isCreating) "Set up your vault" else "Welcome back",
+                when {
+                    isCreating -> "Set up your vault"
+                    awaitsBackupPassphrase -> "Backup restored. Enter the passphrase it was made with."
+                    else -> "Welcome back"
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

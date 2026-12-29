@@ -3,6 +3,8 @@ package io.github.rajeshsub.tessera.data.vault
 import io.github.rajeshsub.tessera.core.model.Account
 import io.github.rajeshsub.tessera.core.model.OtpAlgorithm
 import io.github.rajeshsub.tessera.core.model.OtpType
+import io.github.rajeshsub.tessera.core.otp.OtpAuthUri
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -102,5 +104,12 @@ class OtpAuthUriExporterTest {
         val uri = OtpAuthUriExporter.build(account)
         val label = uri.substringAfter("otpauth://totp/").substringBefore("?")
         assertFalse(label.contains("%3A") || label.contains(":"))
+    }
+
+    @Test fun awkwardNamesSurviveExportAndImport() {
+        listOf("me+shop@example.org", "50% off & more", "\u5bb6 \ud83c\udfe0", "a/b?c#d").forEach { name ->
+            val read = OtpAuthUri.parse(OtpAuthUriExporter.build(totp.copy(label = name, issuer = null)))
+            assertEquals(name, read?.label)
+        }
     }
 }

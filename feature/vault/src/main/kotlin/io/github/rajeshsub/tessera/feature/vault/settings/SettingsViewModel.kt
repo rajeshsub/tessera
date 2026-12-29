@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.rajeshsub.tessera.data.vault.BiometricKeystore
 import io.github.rajeshsub.tessera.data.vault.PrefsRepository
+import io.github.rajeshsub.tessera.data.vault.UnlockResult
 import io.github.rajeshsub.tessera.data.vault.VaultRepository
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -80,9 +81,11 @@ class SettingsViewModel
             viewModelScope.launch {
                 _enrollBusy.value = true
                 try {
-                    val valid = vaultRepository.unlock(password)
-                    if (!valid) {
-                        _effects.send(UiEffect.Error("Invalid passphrase"))
+                    val result = vaultRepository.unlock(password)
+                    if (result != UnlockResult.UNLOCKED) {
+                        val isWrong = result == UnlockResult.WRONG_PASSPHRASE
+                        val message = if (isWrong) "Wrong passphrase" else "That didn't work. Try again."
+                        _effects.send(UiEffect.Error(message))
                         return@launch
                     }
                     runCatching {

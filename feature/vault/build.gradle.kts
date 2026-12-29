@@ -7,6 +7,7 @@ plugins {
 
 android {
     namespace = "io.github.rajeshsub.tessera.feature.vault"
+    testOptions.unitTests.isIncludeAndroidResources = true
 }
 
 dependencies {
@@ -42,4 +43,8 @@ dependencies {
     testImplementation(libs.mockk)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.turbine)
+    testImplementation(libs.robolectric)
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(libs.compose.ui.test.junit4)
+    debugImplementation(libs.compose.ui.test.manifest)
 }
