@@ -3,6 +3,8 @@ package io.github.rajeshsub.tessera.data.vault
 import io.github.rajeshsub.tessera.core.crypto.KdfParams
 import io.github.rajeshsub.tessera.core.crypto.VaultFormat
 import io.github.rajeshsub.tessera.core.model.Account
+import io.github.rajeshsub.tessera.core.model.AccountIcon
+import io.github.rajeshsub.tessera.core.model.OtpRules
 import io.github.rajeshsub.tessera.core.model.OtpType
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineStart
@@ -54,15 +56,19 @@ class VaultRepositoryLockTest {
     }
 
     private val file by lazy { File(folder.root, "vault") }
-    private val repo by lazy { VaultRepositoryImpl(VaultStorage(file), ::key, disk) }
+    private var today = 20_000L
+    private var timesReplaced = 0
+    private val salt = ByteArray(16)
+    private val params = KdfParams(8, 1, 1)
+    private val repo by lazy { VaultRepositoryImpl(VaultStorage(file), ::key, disk, { today }) { timesReplaced++ } }
 
     private fun account(id: String) =
-        Account(id = id, type = OtpType.TOTP, label = id, issuer = null, secret = ByteArray(20) { 7 })
+        Account(id = id, type = OtpType.TOTP, label = id, issuer = null, secret = id.padEnd(20).toByteArray())
 
     /** Opens the file afresh, as after a restart of the phone. */
     private suspend fun savedLabels(): List<String> {
         beforeDiskWork = {}
-        val fresh = VaultRepositoryImpl(VaultStorage(file), ::key, disk)
+        val fresh = VaultRepositoryImpl(VaultStorage(file), ::key, disk, { today })
         assertEquals(UnlockResult.UNLOCKED, fresh.unlock(passphrase))
         return fresh.accounts.value.map { it.label }
     }
@@ -159,22 +165,54 @@ class VaultRepositoryLockTest {
             assertTrue("all or nothing", repo.accounts.value.isEmpty())
         }
 
-    @Test fun importLeavesOutOnlyExactCopies() =
+    /** One that was renamed here still has its old name in the other app, and makes the same codes. */
+    @Test fun importLeavesOutKeysThatAreHereUnderAnyName() =
         runTest {
             repo.createVault(passphrase)
             repo.addAccount(account("a"))
             val count =
                 repo.addAccounts(
                     listOf(
-                        account("a").copy(id = "copy"),
-                        account("a").copy(id = "other issuer", issuer = "Shop"),
-                        account("same key, other name"),
+                        account("a").copy(id = "renamed", label = "old name", issuer = "Shop"),
+                        account("a").copy(id = "other digits", digits = 8),
                         account("b"),
                         account("b").copy(id = "b again"),
                     ),
                 )
-            assertEquals(ImportCount(added = 3, alreadyThere = 2), count)
-            assertEquals(4, savedLabels().size)
+            assertEquals(2, count.added)
+            assertEquals(
+                listOf("renamed" to "a", "b again" to "b"),
+                count.alreadyThere.map { it.account.id to it.sameAs.id },
+            )
+            assertEquals(listOf("a", "a", "b"), savedLabels())
+        }
+
+    /** Earlier versions saved such accounts. They have to be removable without a crash. */
+    @Test fun accountThatCannotMakeCodesCanBeRenamedAndBinned() =
+        runTest {
+            val broken = account("broken").copy(digits = 9)
+            VaultStorage(file).saveAccounts(key(passphrase, salt, params), salt, params, listOf(broken))
+            repo.unlock(passphrase)
+            repo.updateAccount(broken.copy(label = "renamed"))
+            repo.moveToBin("broken")
+            assertEquals(listOf("renamed"), repo.bin.value.map { it.label })
+        }
+
+    @Test fun counterAtItsLimitStillAnswers() =
+        runTest {
+            repo.createVault(passphrase)
+            repo.addAccount(account("last").copy(type = OtpType.HOTP, counter = OtpRules.COUNTER.last))
+            assertEquals(6, repo.advanceHotpCounter("last").length)
+        }
+
+    @Test fun restoringForgetsWhatWasKeptForTheOldVault() =
+        runTest {
+            repo.createVault(passphrase)
+            val backup = file.readBytes()
+            repo.replaceWithBackup(ByteArray(3))
+            assertEquals(0, timesReplaced)
+            repo.replaceWithBackup(backup)
+            assertEquals(1, timesReplaced)
         }
 
     @Test fun missingAccountHasNoCode() {
@@ -248,6 +286,89 @@ class VaultRepositoryLockTest {
             assertEquals(tried, keysHandedOut.size)
         }
 
+    private suspend fun openOn(day: Long) {
+        today = day
+        repo.lock()
+        assertEquals(UnlockResult.UNLOCKED, repo.unlock(passphrase))
+    }
+
+    /** The bin is part of the vault, so it is still there after a restart. */
+    @Test fun binnedAccountCanComeBackFor30DaysOfUse() =
+        runTest {
+            repo.createVault(passphrase)
+            repo.addAccounts(listOf(account("kept"), account("binned")))
+            repo.moveToBin("binned")
+            assertEquals(listOf("kept"), repo.accounts.value.map { it.id })
+            assertEquals(listOf("kept"), savedLabels())
+
+            val start = today
+            for (day in 1..30L) repeat(2) { openOn(start + day) }
+            repo.restoreFromBin("binned")
+            assertTrue(repo.bin.value.isEmpty())
+            assertEquals(listOf("kept", "binned"), savedLabels())
+        }
+
+    @Test fun afterThatItIsGoneFromTheFileToo() =
+        runTest {
+            repo.createVault(passphrase)
+            repo.addAccounts(listOf(account("kept"), account("binned")))
+            repo.moveToBin("binned")
+            val start = today
+            for (day in 1..31L) openOn(start + day)
+            assertTrue(repo.bin.value.isEmpty())
+            openOn(start)
+            assertTrue(repo.bin.value.isEmpty())
+            assertEquals(listOf("kept"), savedLabels())
+        }
+
+    /** The backup may be years old, and is restored to get the binned account back. */
+    @Test fun oldBackupStillHasWhatWasInItsBin() =
+        runTest {
+            repo.createVault(passphrase)
+            repo.addAccount(account("binned"))
+            repo.moveToBin("binned")
+            val backup = file.readBytes()
+            repo.deleteAccount("binned")
+
+            today += 1000
+            repo.replaceWithBackup(backup)
+            openOn(today)
+            assertEquals(listOf("binned"), repo.bin.value.map { it.id })
+        }
+
+    @Test fun wrongClockDoesNotEmptyTheBin() =
+        runTest {
+            repo.createVault(passphrase)
+            repo.addAccount(account("binned"))
+            val right = today
+            today = 0
+            repo.moveToBin("binned")
+            openOn(right)
+            openOn(right + 5000)
+            openOn(right)
+            assertEquals(listOf("binned"), repo.bin.value.map { it.id })
+        }
+
+    @Test fun addingABinnedAccountAgainTakesItOutOfTheBin() =
+        runTest {
+            val counted =
+                account("counted").copy(
+                    type = OtpType.HOTP,
+                    counter = 5,
+                    icon = AccountIcon.Letters,
+                    group = "Work",
+                )
+            repo.createVault(passphrase)
+            repo.addAccount(counted)
+            repo.moveToBin("counted")
+            assertEquals(1, repo.addAccounts(listOf(account("counted").copy(id = "again", type = OtpType.HOTP))).added)
+            assertTrue(repo.bin.value.isEmpty())
+            val back = repo.accounts.value.single()
+            assertEquals(5L, back.counter)
+            assertEquals(AccountIcon.Letters, back.icon)
+            assertEquals("Work", back.group)
+        }
+
     @Test fun backupTakesTheVaultsPlaceAndAsksForItsPassphrase() =
         runTest {
             repo.createVault(passphrase)
@@ -275,11 +396,17 @@ class VaultRepositoryLockTest {
     /** A site refuses codes from a counter it has passed. */
     @Test fun importKeepsTheHigherCounterOfAnAccountThatIsAlreadyThere() =
         runTest {
-            val counted = account("counted").copy(type = OtpType.HOTP, counter = 5)
+            val counted =
+                account("counted").copy(
+                    type = OtpType.HOTP,
+                    counter = 5,
+                    icon = AccountIcon.Letters,
+                    group = "Work",
+                )
             repo.createVault(passphrase)
             repo.addAccount(counted)
             for (counter in listOf(9L, 7L)) {
-                assertEquals(ImportCount(0, 1), repo.addAccounts(listOf(counted.copy(id = "x", counter = counter))))
+                assertEquals(0, repo.addAccounts(listOf(counted.copy(id = "x", counter = counter))).added)
                 assertEquals(
                     9L,
                     repo.accounts.value

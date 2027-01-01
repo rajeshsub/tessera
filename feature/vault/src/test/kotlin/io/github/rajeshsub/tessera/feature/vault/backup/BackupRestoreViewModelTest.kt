@@ -18,7 +18,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.IOException
+import java.io.OutputStream
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class BackupRestoreViewModelTest {
@@ -29,7 +31,8 @@ class BackupRestoreViewModelTest {
 
     @After fun tearDown() = Dispatchers.resetMain()
 
-    private fun makeVm() = BackupRestoreViewModel(SafBackupManager(File("unused")), repo, FakePrefsRepository())
+    private fun makeVm() =
+        BackupRestoreViewModel(SafBackupManager(File("unused")), repo, FakePrefsRepository(), dispatcher)
 
     private fun settle() = dispatcher.scheduler.advanceUntilIdle()
 
@@ -64,6 +67,22 @@ class BackupRestoreViewModelTest {
             settle()
             assertTrue(repo.restored.isEmpty())
             assertTrue(repo.isUnlocked.value)
+        }
+
+    /** A cloud drive without a connection throws, and some storage apps answer nothing. */
+    @Test fun backupThatCannotBeWrittenIsAMessage() =
+        runTest {
+            repo.unlock(charArrayOf('p'))
+            val files: List<() -> OutputStream?> = listOf({ null }, { throw FileNotFoundException() })
+            for (file in files) {
+                val vm = makeVm()
+                vm.backup(file)
+                settle()
+                assertEquals(
+                    BackupRestoreViewModel.UiEffect.Error("No backup was saved. Is the place you chose online?"),
+                    vm.effects.first(),
+                )
+            }
         }
 
     private suspend fun messageFor(content: ByteArray?): BackupRestoreViewModel.UiEffect {

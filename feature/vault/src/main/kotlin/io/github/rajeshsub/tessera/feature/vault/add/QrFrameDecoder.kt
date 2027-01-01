@@ -24,8 +24,10 @@ internal class QrFrameDecoder {
         height: Int,
     ): String? {
         val source = PlanarYUVLuminanceSource(luminance, rowStride, height, 0, 0, width, height, false)
-        return read(source) ?: read(source.invert())
+        return decode(source)
     }
+
+    fun decode(source: LuminanceSource): String? = read(source) ?: read(source.invert())
 
     private fun read(source: LuminanceSource): String? =
         try {

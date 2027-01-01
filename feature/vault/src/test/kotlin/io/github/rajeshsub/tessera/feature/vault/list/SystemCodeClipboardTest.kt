@@ -49,6 +49,14 @@ class SystemCodeClipboardTest {
         assertFalse(system.hasPrimaryClip())
     }
 
+    @Test fun pastedKeyIsForgottenAndNothingElseIs() {
+        system.setPrimaryClip(ClipData.newPlainText("key", " JBSW Y3DP "))
+        clipboard.forget("other")
+        assertEquals(" JBSW Y3DP ", text())
+        clipboard.forget(" JBSW Y3DP ")
+        assertFalse(system.hasPrimaryClip())
+    }
+
     @Test fun somethingElseCopiedSinceIsLeftAlone() {
         clipboard.copy("123456", clearAfterMs = 30_000)
         system.setPrimaryClip(ClipData.newPlainText("address", "1 Example Street"))

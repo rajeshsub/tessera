@@ -1,6 +1,7 @@
 package io.github.rajeshsub.tessera.data.vault
 
 import io.github.rajeshsub.tessera.core.model.Account
+import io.github.rajeshsub.tessera.core.model.AccountNames
 import io.github.rajeshsub.tessera.core.model.OtpAlgorithm
 import io.github.rajeshsub.tessera.core.model.OtpType
 import java.net.URLDecoder
@@ -135,18 +136,20 @@ object OtpMigrationParser {
                 else -> null
             }
 
-        fun toAccount() =
-            Account(
+        fun toAccount(): Account {
+            val names = AccountNames.of(name, issuer)
+            return Account(
                 id = UUID.randomUUID().toString(),
                 type = TYPES.getValue(type),
-                label = name,
-                issuer = issuer.takeIf { it.isNotEmpty() },
+                label = names.account,
+                issuer = names.service.takeIf { it.isNotEmpty() },
                 secret = key,
                 algorithm = ALGORITHMS.getValue(algorithm),
                 digits = DIGITS.getValue(digits),
                 period = 30,
                 counter = counter,
             )
+        }
 
         fun displayName() = name.ifEmpty { issuer.ifEmpty { "Unnamed" } }
     }

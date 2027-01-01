@@ -1,12 +1,15 @@
 package io.github.rajeshsub.tessera.feature.vault.add
 
-import app.cash.turbine.test
+import io.github.rajeshsub.tessera.core.model.AccountIcon
 import io.github.rajeshsub.tessera.core.model.OtpType
-import io.github.rajeshsub.tessera.data.vault.ImportCount
+import io.github.rajeshsub.tessera.data.vault.AlreadyThere
 import io.github.rajeshsub.tessera.data.vault.RefusedEntry
 import io.github.rajeshsub.tessera.data.vault.RefusedReason
 import io.github.rajeshsub.tessera.data.vault.VaultLockedException
+import io.github.rajeshsub.tessera.feature.vault.fake.FakeCodeClipboard
 import io.github.rajeshsub.tessera.feature.vault.fake.FakeVaultRepository
+import io.github.rajeshsub.tessera.feature.vault.icons.OwnPicture
+import io.github.rajeshsub.tessera.feature.vault.ui.CodeSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -15,204 +18,243 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.io.IOException
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AddAccountViewModelTest {
     private val dispatcher = StandardTestDispatcher()
-    private lateinit var repo: FakeVaultRepository
+    private val repo = FakeVaultRepository()
+    private val clipboard = FakeCodeClipboard()
 
     @Before fun setUp() {
         Dispatchers.setMain(dispatcher)
-        repo = FakeVaultRepository()
+        runTest { repo.unlock(charArrayOf('p')) }
     }
 
-    @After fun tearDown() {
-        Dispatchers.resetMain()
+    @After fun tearDown() = Dispatchers.resetMain()
+
+    private fun settle() = dispatcher.scheduler.advanceUntilIdle()
+
+    /** A form that can be saved, after [change]. */
+    private fun save(change: AddAccountViewModel.() -> Unit = {}): AddAccountViewModel {
+        val viewModel = AddAccountViewModel(repo, clipboard)
+        viewModel.changeService("Example")
+        viewModel.changeKey("jbsw y3dp-ehpk 3pxp")
+        viewModel.change()
+        viewModel.save()
+        settle()
+        return viewModel
     }
 
-    private fun makeVm() = AddAccountViewModel(repo)
+    private fun AddAccountViewModel.looking() = scan.value as ScanState.Looking
 
-    @Test fun initialFormIsEmpty() {
-        val form = makeVm().form.value
-        assertEquals("", form.label)
-        assertEquals("", form.secret)
-    }
-
-    @Test fun updateLabelReflectsInForm() {
-        val vm = makeVm()
-        vm.updateLabel("Alice")
-        assertEquals("Alice", vm.form.value.label)
-    }
-
-    @Test fun saveEmitsErrorForEmptyLabel() =
-        runTest {
-            val vm = makeVm()
-            vm.effects.test {
-                vm.save()
-                dispatcher.scheduler.advanceUntilIdle()
-                val effect = awaitItem()
-                assertTrue(effect is AddAccountViewModel.UiEffect.Error)
-                cancelAndIgnoreRemainingEvents()
+    @Test fun typedAccountIsSavedWithAllThatWasChosen() {
+        val viewModel =
+            save {
+                changeAccount(" alice ")
+                changeGroup("Work")
+                changeIcon(AccountIcon.Letters)
+                changeSettings(CodeSettings(OtpType.HOTP, digits = 8, counter = 3))
             }
-        }
-
-    @Test fun saveEmitsErrorForInvalidSecret() =
-        runTest {
-            val vm = makeVm()
-            vm.updateLabel("Alice")
-            vm.updateSecret("NOT_BASE32!!!")
-            vm.effects.test {
-                vm.save()
-                dispatcher.scheduler.advanceUntilIdle()
-                val effect = awaitItem()
-                assertTrue(effect is AddAccountViewModel.UiEffect.Error)
-                cancelAndIgnoreRemainingEvents()
-            }
-        }
-
-    @Test fun saveValidAccountEmitsSaved() =
-        runTest {
-            val vm = makeVm()
-            vm.updateLabel("Alice")
-            vm.updateSecret("JBSWY3DPEHPK3PXP")
-            vm.effects.test {
-                vm.save()
-                dispatcher.scheduler.advanceUntilIdle()
-                assertEquals(AddAccountViewModel.UiEffect.Saved, awaitItem())
-                cancelAndIgnoreRemainingEvents()
-            }
-        }
-
-    @Test fun saveValidAccountAddsToRepository() =
-        runTest {
-            val vm = makeVm()
-            vm.updateLabel("Alice")
-            vm.updateSecret("JBSWY3DPEHPK3PXP")
-            vm.save()
-            dispatcher.scheduler.advanceUntilIdle()
-            assertEquals(1, repo.accounts.value.size)
-            assertEquals("Alice", repo.accounts.value[0].label)
-        }
-
-    private val scanned = "otpauth://totp/Example:alice?secret=JBSWY3DPEHPK3PXP&issuer=Example"
-
-    private fun AddAccountViewModel.message() = (scan.value as AddAccountViewModel.ScanState.Looking).message
-
-    private fun save(edit: AddAccountViewModel.() -> Unit): AddAccountViewModel.UiEffect {
-        val vm = makeVm()
-        vm.updateLabel("Alice")
-        vm.updateSecret("JBSWY3DPEHPK3PXP")
-        vm.edit()
-        lateinit var effect: AddAccountViewModel.UiEffect
-        runTest {
-            vm.effects.test {
-                vm.save()
-                dispatcher.scheduler.advanceUntilIdle()
-                effect = awaitItem()
-            }
-        }
-        return effect
+        assertTrue(viewModel.isSaved.value)
+        val saved = repo.accounts.value.single()
+        assertEquals(listOf("Example", "alice", "Work"), listOf(saved.issuer, saved.label, saved.group))
+        assertEquals(AccountIcon.Letters, saved.icon)
+        assertEquals(Triple(OtpType.HOTP, 8, 3L), Triple(saved.type, saved.digits, saved.counter))
     }
 
-    @Test fun scannedCodeFillsTheForm() {
-        val vm = makeVm()
-        vm.onScanned(scanned)
-        assertEquals("JBSWY3DPEHPK3PXP", vm.form.value.secret)
-        assertEquals("Example:alice", vm.form.value.label)
-        assertEquals(AddAccountViewModel.ScanState.FormFilled, vm.scan.value)
+    @Test fun oneNameIsEnough() {
+        assertTrue(
+            save {
+                changeService("")
+                changeAccount("alice")
+            }.isSaved.value,
+        )
+        assertEquals("Type the name of the service.", save { changeService(" ") }.errors.value.service)
     }
 
-    @Test fun codeForSomethingElseSaysSoAndTheNextOneStillWorks() {
-        val vm = makeVm()
-        vm.onScanned("https://example.org/menu")
-        assertEquals("This QR code isn't for an account. Still looking.", vm.message())
-        assertEquals("", vm.form.value.secret)
-        vm.onScanned(scanned)
-        assertEquals("JBSWY3DPEHPK3PXP", vm.form.value.secret)
+    @Test fun mistakeInTheKeySaysWhichBlock() {
+        assertEquals(
+            "A key never has a 1 in it. Check the third block of four. Nothing is saved yet.",
+            save { changeKey("JBSW Y3DP 1HPK 3PXP") }.errors.value.key,
+        )
+        assertEquals(
+            "A key never has a 0 in it. Check the first block of four. Nothing is saved yet.",
+            save { changeKey("jb0w") }.errors.value.key,
+        )
+        assertEquals("Type the key.", save { changeKey(" - ") }.errors.value.key)
+        assertTrue(repo.accounts.value.isEmpty())
     }
 
-    @Test fun closingTheScannerClearsItsMessage() {
-        val vm = makeVm()
-        vm.onScanned("https://example.org/menu")
-        vm.scanHandled()
-        assertEquals(null, vm.message())
-    }
-
-    @Test fun exportInPartsSavesNothingUntilTheLastOne() =
-        runTest {
-            val vm = makeVm()
-            vm.onScanned(PART_1_OF_2)
-            dispatcher.scheduler.advanceUntilIdle()
-            assertEquals("Part 1 of 2 is in. Now show part 2. Nothing is saved until all are in.", vm.message())
-            assertTrue(repo.accounts.value.isEmpty())
-
-            vm.onScanned(PART_2_OF_2)
-            dispatcher.scheduler.advanceUntilIdle()
-            assertEquals(listOf("one", "two"), repo.accounts.value.map { it.label })
-            assertEquals("2 of 2 accounts added", (vm.scan.value as AddAccountViewModel.ScanState.Imported).title)
-        }
-
-    @Test fun exportThatCannotBeSavedSaysSo() =
-        runTest {
-            repo.changeFailure = VaultLockedException()
-            val vm = makeVm()
-            vm.onScanned(PART_1_OF_2)
-            vm.onScanned(PART_2_OF_2)
-            dispatcher.scheduler.advanceUntilIdle()
-            assertEquals("Tessera locked first, so nothing was added. Scan the export again.", vm.message())
-        }
-
-    @Test fun importReportAccountsForEveryEntry() {
-        val report =
-            importedState(ImportCount(added = 3, alreadyThere = 1), listOf(RefusedEntry("old", RefusedReason.NO_KEY)))
-        assertEquals("3 of 5 accounts added", report.title)
-        assertTrue(report.details.contains("Already in Tessera: 1"))
-        assertTrue(report.details.contains("Not added: old, because its key is empty"))
-    }
-
-    @Test fun accountsThatCannotMakeCodesAreNotSaved() {
-        val refusals =
-            listOf(
-                save { updateSecret("") },
-                save { updateSecret("- -") },
-                save { updateDigits(9) },
-                save { updatePeriod(0) },
-                save {
-                    updateType(OtpType.HOTP)
-                    updateCounter(-1)
-                },
-            )
+    @Test fun settingsThatCannotMakeCodesAreRefused() {
+        val settings =
+            listOf(CodeSettings(digits = 9), CodeSettings(period = 0), CodeSettings(OtpType.HOTP, counter = -1))
         assertEquals(
             listOf(
-                "Enter the secret key",
-                "Enter the secret key",
-                "Digits must be 6, 7 or 8",
-                "Period must be from 1 to 86400 seconds",
-                "Counter can't be below 0",
+                "A code has 6, 7 or 8 digits.",
+                "A code lasts from 1 to 86400 seconds.",
+                "The counter can't be below 0 or above 1000000000000000.",
             ),
-            refusals.map { (it as AddAccountViewModel.UiEffect.Error).message },
+            settings.map { save { changeSettings(it) }.errors.value.settings },
         )
         assertTrue(repo.accounts.value.isEmpty())
     }
 
-    @Test fun lockingBeforeTheSaveIsAMessageAndKeepsTheForm() {
-        repo.changeFailure = VaultLockedException()
-        assertEquals(AddAccountViewModel.UiEffect.Error("Tessera locked first. Press Save again."), save { })
+    @Test fun errorGoesWhenItsFieldIsChanged() {
+        val viewModel = save { changeKey("1") }
+        viewModel.changeKey("J")
+        assertNull(viewModel.errors.value.key)
     }
 
-    @Test fun pressingSaveTwiceSavesOnce() =
+    @Test fun pressingSaveTwiceSavesOnce() {
+        save { save() }.save()
+        settle()
+        assertEquals(1, repo.accounts.value.size)
+    }
+
+    @Test fun accountThatIsHereAlreadyIsNotAddedAgain() {
+        save()
+        assertEquals("This key is in Tessera already, as Example.", save().errors.value.save)
+        assertEquals(1, repo.accounts.value.size)
+    }
+
+    @Test fun whatStopsASaveIsSaidAndTheFormStays() {
+        repo.changeFailure = VaultLockedException()
+        val viewModel = save()
+        assertEquals("Tessera locked first. Press Save account again.", viewModel.errors.value.save)
+        assertEquals("Example", viewModel.form.value.service)
+        repo.changeFailure = IOException("No space left")
+        assertEquals("The phone couldn't save the account. Is it full?", save().errors.value.save)
+        repo.changeFailure = null
+        viewModel.save()
+        settle()
+        assertTrue(viewModel.isSaved.value)
+    }
+
+    @Test fun scannedAccountFillsTheForm() {
+        val viewModel = AddAccountViewModel(repo, clipboard)
+        viewModel.onScanned("otpauth://totp/Example:alice?secret=JBSWY3DPEHPK3PXP&digits=8&period=60")
+        assertEquals(ScanState.FormFilled, viewModel.scan.value)
+        val form = viewModel.form.value
+        assertEquals(listOf("Example", "alice", "JBSWY3DPEHPK3PXP"), listOf(form.service, form.account, form.key))
+        assertEquals("Time-based, 8 digits, every 60 seconds", form.settings.summary)
+    }
+
+    /** Any app that comes to the front can read the clipboard. */
+    @Test fun pastedKeyLeavesTheClipboardOnceSaved() {
+        save { changeKey("JBSWY3DPEHPK3PXP") }
+        assertTrue(clipboard.forgotten.isEmpty())
+        repo.changeFailure = IOException("No space left")
+        val viewModel = save { pasteKey(" GEZDGNBVGY3TQOJQ ") }
+        assertTrue(clipboard.forgotten.isEmpty())
+        repo.changeFailure = null
+        viewModel.save()
+        settle()
+        assertEquals(listOf(" GEZDGNBVGY3TQOJQ "), clipboard.forgotten)
+    }
+
+    @Test fun typingAfterAScanStartsEmptyAndKeepsWhatWasTyped() {
+        val viewModel = AddAccountViewModel(repo, clipboard)
+        viewModel.onScanned("otpauth://totp/Example:alice?secret=JBSWY3DPEHPK3PXP")
+        viewModel.startTyping()
+        assertEquals(AddForm(), viewModel.form.value)
+        viewModel.changeService("Typed")
+        viewModel.startTyping()
+        assertEquals("Typed", viewModel.form.value.service)
+    }
+
+    @Test fun codeForSomethingElseIsExplainedAndScanningGoesOn() {
+        val viewModel = AddAccountViewModel(repo, clipboard)
+        viewModel.onScanned("https://example.org")
+        assertEquals("This QR code isn't for an account", viewModel.looking().title)
+        assertTrue(viewModel.looking().isProblem)
+        viewModel.onScanned("otpauth://totp/alice?secret=JBSWY3DPEHPK3PXP")
+        assertEquals(ScanState.FormFilled, viewModel.scan.value)
+    }
+
+    @Test fun pictureWithoutACodeIsExplained() {
+        val viewModel = AddAccountViewModel(repo, clipboard)
+        viewModel.onPicture { null }
+        settle()
+        assertEquals("There is no QR code in that picture", viewModel.looking().title)
+    }
+
+    @Test fun exportIsSavedOnceAllItsPartsAreIn() {
+        val viewModel = AddAccountViewModel(repo, clipboard)
+        viewModel.onScanned(PART_1_OF_2)
+        settle()
+        assertEquals("Part 1 of 2 is in. Now show part 2.", viewModel.looking().title)
+        assertEquals(listOf(1) to 2, viewModel.looking().run { partsIn to parts })
+        assertTrue(repo.accounts.value.isEmpty())
+
+        viewModel.onScanned(PART_2_OF_2)
+        settle()
+        assertEquals(listOf("one", "two"), repo.accounts.value.map { it.label })
+        assertEquals(2, (viewModel.scan.value as ScanState.Imported).report.added)
+    }
+
+    /** Choosing a picture leaves the app, which locks it. The export must not be lost, nor saved into nothing. */
+    @Test fun exportFromAPictureWaitsUntilTheVaultIsOpen() =
         runTest {
-            val vm = makeVm()
-            vm.updateLabel("Alice")
-            vm.updateSecret("JBSWY3DPEHPK3PXP")
-            vm.save()
-            vm.save()
-            dispatcher.scheduler.advanceUntilIdle()
-            assertEquals(1, repo.accounts.value.size)
+            repo.lock()
+            val viewModel = AddAccountViewModel(repo, clipboard)
+            viewModel.onPicture { PART_1_OF_2 }
+            settle()
+            viewModel.onPicture { PART_2_OF_2 }
+            settle()
+            assertTrue(repo.accounts.value.isEmpty())
+            repo.unlock(charArrayOf('p'))
+            settle()
+            assertEquals(2, repo.accounts.value.size)
         }
+
+    @Test fun exportThatCannotBeSavedSaysSo() {
+        repo.changeFailure = VaultLockedException()
+        val viewModel = AddAccountViewModel(repo, clipboard)
+        viewModel.onScanned(PART_1_OF_2)
+        viewModel.onScanned(PART_2_OF_2)
+        settle()
+        assertEquals("Tessera locked first, so nothing was added", viewModel.looking().title)
+    }
+
+    @Test fun reportAccountsForEveryEntry() {
+        save { changeAccount("alice") }
+        val there = repo.accounts.value
+        val renamed = there.single().copy(issuer = "Old name")
+        val same = there + renamed
+        val report =
+            ImportReport(
+                3,
+                same.map { AlreadyThere(it, there.single()) },
+                listOf(RefusedEntry("old", RefusedReason.NO_KEY)),
+            )
+        assertEquals(6, report.total)
+        assertEquals(
+            listOf(
+                "Example, alice" to "It is here already, with the same key.",
+                "Old name, alice" to "It is here already as Example, alice, with the same key.",
+                "old" to "Its key is empty in the other app, so it can't make codes.",
+            ),
+            report.leftOut,
+        )
+    }
+
+    @Test fun ownPictureBecomesTheIconAndAnUnreadableOneDoesNot() {
+        val viewModel = AddAccountViewModel(repo, clipboard)
+        viewModel.ownPicture.choose { null }
+        settle()
+        assertEquals(OwnPicture.State.UNREADABLE, viewModel.ownPicture.state.value)
+        assertEquals(AccountIcon.Automatic, viewModel.form.value.icon)
+        val picture = AccountIcon.Picture(byteArrayOf(1))
+        viewModel.ownPicture.choose { picture }
+        settle()
+        assertEquals(OwnPicture.State.CHOSEN, viewModel.ownPicture.state.value)
+        assertEquals(picture, viewModel.form.value.icon)
+    }
 
     internal companion object {
         // An export of two accounts, "one" and "two", in two parts

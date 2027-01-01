@@ -13,6 +13,9 @@ object OtpRules {
     val DIGITS = 6..8
     val PERIOD_SECONDS = 1..86_400
 
+    /** Far above what anyone uses up, and far enough from the largest number to go on counting. */
+    val COUNTER = 0..1_000_000_000_000_000L
+
     @Suppress("ReturnCount")
     fun problemWith(
         type: OtpType,
@@ -25,7 +28,7 @@ object OtpRules {
         if (digits !in DIGITS) return OtpProblem.DIGITS
         return when (type) {
             OtpType.TOTP -> OtpProblem.PERIOD.takeIf { period !in PERIOD_SECONDS }
-            OtpType.HOTP -> OtpProblem.COUNTER.takeIf { counter < 0 }
+            OtpType.HOTP -> OtpProblem.COUNTER.takeIf { counter !in COUNTER }
         }
     }
 }

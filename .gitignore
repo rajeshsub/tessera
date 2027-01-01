@@ -34,3 +34,6 @@ Thumbs.db
 
 # Local build logs
 *.log
+
+# Icon generator
+node_modules/

@@ -1,5 +1,6 @@
 package io.github.rajeshsub.tessera.core.otp
 
+import io.github.rajeshsub.tessera.core.model.AccountNames
 import io.github.rajeshsub.tessera.core.model.OtpAlgorithm
 import io.github.rajeshsub.tessera.core.model.OtpProblem
 import io.github.rajeshsub.tessera.core.model.OtpRules
@@ -64,15 +65,14 @@ object OtpAuthUri {
         val secretText = params["secret"] ?: refuse(OtpUriRefusal.NO_KEY)
         val secret = runCatching { Base32.decode(secretText) }.getOrElse { refuse(OtpUriRefusal.BAD_KEY) }
 
-        // issuer: prefer the query parameter, then the part of the label before a colon
-        val issuerFromLabel = label.substringBefore(':', "").takeIf { it.isNotEmpty() }
+        val names = AccountNames.of(label, params["issuer"])
 
         val parsed =
             OtpUriParams(
                 type = type,
-                label = label,
+                label = names.account,
                 secret = secret,
-                issuer = params["issuer"] ?: issuerFromLabel,
+                issuer = names.service.takeIf { it.isNotEmpty() },
                 algorithm = algorithmOf(params["algorithm"]),
                 digits = number(params["digits"], 6, OtpUriRefusal.DIGITS) { it.toIntOrNull() },
                 period = number(params["period"], 30, OtpUriRefusal.PERIOD) { it.toIntOrNull() },

@@ -30,5 +30,6 @@ class OtpRulesTest {
         val hotp = totp.copy(type = OtpType.HOTP, period = 0)
         assertNull(hotp.problem())
         assertEquals(OtpProblem.COUNTER, hotp.copy(counter = -1).problem())
+        assertEquals(OtpProblem.COUNTER, hotp.copy(counter = Long.MAX_VALUE).problem())
     }
 }

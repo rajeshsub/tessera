@@ -17,6 +17,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.io.ByteArrayOutputStream
+import java.io.FileNotFoundException
+import java.io.OutputStream
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ExportViewModelTest {
@@ -29,49 +31,62 @@ class ExportViewModelTest {
 
     @After fun tearDown() = Dispatchers.resetMain()
 
-    /** Choosing the file leaves the app, so the vault is locked when the file comes back. */
-    @Test fun fileChosenWhileLockedIsWrittenOnlyAfterUnlocking() =
+    private fun settle() = dispatcher.scheduler.advanceUntilIdle()
+
+    /**
+     * Choosing the file leaves the app, so the vault is locked when the file comes back. Whoever
+     * unlocks it then has to say yes: a borrowed phone could have been handed back like this.
+     */
+    @Test fun keysAreWrittenOnlyAfterUnlockingAndAYes() =
         runTest {
             val file = ByteArrayOutputStream()
-            var opened = false
-            ExportViewModel(repo).exportPlaintext {
-                opened = true
+            var timesOpened = 0
+            val vm = ExportViewModel(repo, dispatcher)
+            vm.chooseFile {
+                timesOpened++
                 file
             }
-            dispatcher.scheduler.advanceTimeBy(60_000)
-            assertFalse(opened)
+            settle()
+            assertFalse(vm.asksToExport.first())
 
             repo.seed(listOf(account))
             repo.unlock(charArrayOf('p'))
-            dispatcher.scheduler.advanceUntilIdle()
+            settle()
+            assertTrue(vm.asksToExport.first())
+            assertEquals(0, timesOpened)
+
+            vm.confirmExport()
+            vm.confirmExport()
+            settle()
+            assertEquals(1, timesOpened)
             assertTrue(file.toString().startsWith("otpauth://totp/alice?secret="))
+            assertEquals(ExportViewModel.UiEffect.ExportDone, vm.effects.first())
         }
 
-    /** Plain keys must not be written at an unlock hours after they were asked for. */
-    @Test fun exportIsDroppedWhenTesseraStaysLocked() =
+    @Test fun cancelledExportWritesNothing() =
         runTest {
-            var opened = false
-            val vm = ExportViewModel(repo)
-            vm.exportPlaintext {
-                opened = true
-                ByteArrayOutputStream()
-            }
-            dispatcher.scheduler.advanceTimeBy(5 * 60_000)
             repo.unlock(charArrayOf('p'))
-            dispatcher.scheduler.advanceUntilIdle()
-            assertFalse(opened)
-            assertEquals(
-                ExportViewModel.UiEffect.Error("Nothing was exported, because Tessera stayed locked"),
-                vm.effects.first(),
-            )
+            val vm = ExportViewModel(repo, dispatcher)
+            vm.chooseFile { error("opened") }
+            vm.cancelExport()
+            vm.confirmExport()
+            settle()
+            assertFalse(vm.asksToExport.first())
         }
 
     @Test fun fileThatCannotBeOpenedIsAnError() =
         runTest {
             repo.unlock(charArrayOf('p'))
-            val vm = ExportViewModel(repo)
-            vm.exportPlaintext { null }
-            dispatcher.scheduler.advanceUntilIdle()
-            assertEquals(ExportViewModel.UiEffect.Error("Export failed"), vm.effects.first())
+            val files: List<() -> OutputStream?> = listOf({ null }, { throw FileNotFoundException() })
+            for (file in files) {
+                val vm = ExportViewModel(repo, dispatcher)
+                vm.chooseFile(file)
+                vm.confirmExport()
+                settle()
+                assertEquals(
+                    ExportViewModel.UiEffect.Error("Nothing was exported. The file can't be written."),
+                    vm.effects.first(),
+                )
+            }
         }
 }

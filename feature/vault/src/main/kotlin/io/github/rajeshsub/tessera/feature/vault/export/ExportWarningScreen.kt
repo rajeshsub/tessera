@@ -2,35 +2,34 @@ package io.github.rajeshsub.tessera.feature.vault.export
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import io.github.rajeshsub.tessera.feature.vault.backup.openToReplace
+import io.github.rajeshsub.tessera.feature.vault.ui.Ask
+import io.github.rajeshsub.tessera.feature.vault.ui.ButtonKind
+import io.github.rajeshsub.tessera.feature.vault.ui.Note
+import io.github.rajeshsub.tessera.feature.vault.ui.NoteKind
+import io.github.rajeshsub.tessera.feature.vault.ui.ScreenBar
+import io.github.rajeshsub.tessera.feature.vault.ui.WideButton
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ExportWarningScreen(
     onBack: () -> Unit,
@@ -44,7 +43,7 @@ fun ExportWarningScreen(
             ActivityResultContracts.CreateDocument("text/plain"),
         ) { uri ->
             if (uri != null) {
-                viewModel.exportPlaintext { context.contentResolver.openToReplace(uri) }
+                viewModel.chooseFile { context.contentResolver.openToReplace(uri) }
             }
         }
 
@@ -60,43 +59,32 @@ fun ExportWarningScreen(
         }
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Export Warning") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
-                    }
-                },
-            )
-        },
-        snackbarHost = { SnackbarHost(snackbar) },
-    ) { padding ->
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .padding(padding)
-                    .padding(horizontal = 24.dp),
-        ) {
-            Spacer(Modifier.height(16.dp))
-            Text("Warning", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.error)
-            Spacer(Modifier.height(12.dp))
-            Text(
-                "You are about to export your TOTP/HOTP secrets in plaintext. " +
-                    "Anyone with access to this file can generate your codes. " +
-                    "Store the export securely and delete it when done.",
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            Spacer(Modifier.height(24.dp))
-            Button(
-                onClick = { exportLauncher.launch("tessera_export.txt") },
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text("I understand - export plaintext") }
-            Spacer(Modifier.height(8.dp))
-            OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) {
-                Text("Cancel")
+    val asksToExport by viewModel.asksToExport.collectAsState(initial = false)
+    if (asksToExport) {
+        Ask("Export every key now?", "Export", viewModel::confirmExport, viewModel::cancelExport) {
+            Text("The file you chose will hold them as plain text. If you didn't choose one, press Cancel.")
+        }
+    }
+
+    Scaffold(snackbarHost = { SnackbarHost(snackbar) }) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding)) {
+            ScreenBar("Export without a lock", "Settings", onBack)
+            Column(
+                Modifier.verticalScroll(rememberScrollState()).padding(20.dp, 18.dp, 20.dp, 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Note(NoteKind.WARNING) {
+                    Text(
+                        "Anyone who opens this file can make your codes.",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Text(
+                        "It holds every key as plain text. Use it only to move to another app, then delete it.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+                WideButton("Export the keys", { exportLauncher.launch("tessera_export.txt") }, kind = ButtonKind.DANGER)
+                WideButton("Cancel", onBack, kind = ButtonKind.QUIET)
             }
         }
     }

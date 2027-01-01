@@ -24,7 +24,7 @@ class OtpMigrationParserTest {
         val account = batch(sample).accounts.single()
         assertEquals(OtpType.TOTP, account.type)
         assertEquals("Example", account.issuer)
-        assertEquals("Example:alice@google.com", account.label)
+        assertEquals("alice@google.com", account.label)
         assertEquals(6, account.digits)
         assertEquals(OtpAlgorithm.SHA1, account.algorithm)
         assertEquals("48656c6c6f21deadbeef", account.secret.joinToString("") { "%02x".format(it) })

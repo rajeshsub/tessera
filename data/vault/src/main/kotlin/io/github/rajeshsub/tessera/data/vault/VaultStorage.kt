@@ -6,6 +6,7 @@ import io.github.rajeshsub.tessera.core.crypto.VaultFormat
 import io.github.rajeshsub.tessera.core.crypto.VaultHeader
 import io.github.rajeshsub.tessera.core.model.Account
 import java.io.File
+import java.io.FileOutputStream
 import java.security.SecureRandom
 
 internal class VaultStorage(
@@ -41,7 +42,11 @@ internal class VaultStorage(
 
     private fun writeAtomic(bytes: ByteArray) {
         val tmp = File(file.parentFile, "${file.name}.tmp")
-        tmp.writeBytes(bytes)
+        // On the disk before it takes the vault's place, or a phone that loses power keeps an empty file.
+        FileOutputStream(tmp).use {
+            it.write(bytes)
+            it.fd.sync()
+        }
         if (!tmp.renameTo(file)) {
             file.delete()
             tmp.renameTo(file)

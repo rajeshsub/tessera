@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.rajeshsub.tessera.data.vault.BiometricKeystore
+import io.github.rajeshsub.tessera.data.vault.PassphraseDue
 import io.github.rajeshsub.tessera.data.vault.PrefsRepository
 import io.github.rajeshsub.tessera.data.vault.UnlockResult
 import io.github.rajeshsub.tessera.data.vault.VaultRepository
@@ -11,6 +12,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -24,6 +26,7 @@ class SettingsViewModel
         private val prefsRepository: PrefsRepository,
         val biometricKeystore: BiometricKeystore,
         private val vaultRepository: VaultRepository,
+        private val passphraseDue: PassphraseDue,
     ) : ViewModel() {
         sealed interface UiEffect {
             data class PromptBiometric(
@@ -43,16 +46,15 @@ class SettingsViewModel
             prefsRepository.clipboardTimeoutSeconds
                 .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 30)
 
-        val sntpEnabled: StateFlow<Boolean> =
-            prefsRepository.sntpEnabled
-                .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
-
         val theme: StateFlow<String> =
             prefsRepository.theme
                 .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "system")
 
+        private val fingerprintChanges = MutableStateFlow(0)
+
+        /** Asked of the phone each time, because it can throw the key away while the app is closed. */
         val biometricEnabled: StateFlow<Boolean> =
-            prefsRepository.biometricEnabled
+            combine(vaultRepository.isUnlocked, fingerprintChanges) { _, _ -> biometricKeystore.isEnrolled() }
                 .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
         val lastBackupTimestamp: StateFlow<Long> =
@@ -67,10 +69,6 @@ class SettingsViewModel
 
         fun setClipboardTimeout(seconds: Int) {
             viewModelScope.launch { prefsRepository.setClipboardTimeout(seconds) }
-        }
-
-        fun setSntpEnabled(enabled: Boolean) {
-            viewModelScope.launch { prefsRepository.setSntpEnabled(enabled) }
         }
 
         fun setTheme(theme: String) {
@@ -88,6 +86,7 @@ class SettingsViewModel
                         _effects.send(UiEffect.Error(message))
                         return@launch
                     }
+                    passphraseDue.typed()
                     runCatching {
                         biometricKeystore.generateKey()
                         val cipher = biometricKeystore.getEncryptCipher()
@@ -108,7 +107,7 @@ class SettingsViewModel
             viewModelScope.launch {
                 runCatching {
                     biometricKeystore.saveEncryptedPassword(cipher, password)
-                    prefsRepository.setBiometricEnabled(true)
+                    fingerprintChanges.value++
                     _effects.send(UiEffect.BiometricEnrolled)
                 }.onFailure {
                     _effects.send(UiEffect.Error("Failed to save biometric credential"))
@@ -119,7 +118,7 @@ class SettingsViewModel
         fun disableBiometric() {
             viewModelScope.launch {
                 biometricKeystore.deleteEnrollment()
-                prefsRepository.setBiometricEnabled(false)
+                fingerprintChanges.value++
                 _effects.send(UiEffect.BiometricDisabled)
             }
         }

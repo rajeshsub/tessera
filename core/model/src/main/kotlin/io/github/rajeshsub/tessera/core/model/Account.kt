@@ -11,6 +11,10 @@ data class Account(
     val digits: Int = 6,
     val period: Int = 30,
     val counter: Long = 0L,
+    val icon: AccountIcon = AccountIcon.Automatic,
+    val group: String? = null,
+    /** Its stay in the bin, or null while it is in use. */
+    val binStay: BinStay? = null,
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -23,7 +27,10 @@ data class Account(
             algorithm == other.algorithm &&
             digits == other.digits &&
             period == other.period &&
-            counter == other.counter
+            counter == other.counter &&
+            icon == other.icon &&
+            group == other.group &&
+            binStay == other.binStay
     }
 
     override fun hashCode(): Int {
@@ -36,10 +43,14 @@ data class Account(
         result = 31 * result + digits
         result = 31 * result + period
         result = 31 * result + counter.hashCode()
+        result = 31 * result + icon.hashCode()
+        result = 31 * result + (group?.hashCode() ?: 0)
+        result = 31 * result + (binStay?.hashCode() ?: 0)
         return result
     }
 
     override fun toString(): String =
         "Account(id=$id, type=$type, label=$label, issuer=$issuer, " +
-            "algorithm=$algorithm, digits=$digits, period=$period, counter=$counter)"
+            "algorithm=$algorithm, digits=$digits, period=$period, counter=$counter, " +
+            "icon=$icon, group=$group, binStay=$binStay)"
 }

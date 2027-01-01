@@ -1,6 +1,7 @@
 package io.github.rajeshsub.tessera.data.vault
 
 import android.content.Context
+import android.provider.Settings
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
@@ -44,7 +45,8 @@ object VaultModule {
     @Singleton
     fun provideVaultRepository(
         @VaultFile file: File,
-    ): VaultRepository = VaultRepositoryImpl(VaultStorage(file))
+        biometricKeystore: BiometricKeystore,
+    ): VaultRepository = VaultRepositoryImpl(VaultStorage(file), onReplaced = biometricKeystore::deleteEnrollment)
 
     @Provides
     @Singleton
@@ -61,4 +63,13 @@ object VaultModule {
     fun provideBiometricKeystore(
         @BiometricEncFile file: File,
     ): BiometricKeystore = BiometricKeystore(file)
+
+    @Provides
+    @Singleton
+    fun providePassphraseDue(
+        @ApplicationContext ctx: Context,
+    ): PassphraseDue =
+        PassphraseDue(File(ctx.filesDir, "tessera.passphrase.typed")) {
+            Settings.Global.getInt(ctx.contentResolver, Settings.Global.BOOT_COUNT, 0)
+        }
 }

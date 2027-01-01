@@ -5,11 +5,15 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.rajeshsub.tessera.data.vault.OtpAuthUriExporter
 import io.github.rajeshsub.tessera.data.vault.VaultRepository
-import io.github.rajeshsub.tessera.data.vault.awaitUnlocked
+import io.github.rajeshsub.tessera.feature.vault.backup.Io
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.withContext
 import java.io.OutputStream
 import javax.inject.Inject
 
@@ -18,6 +22,7 @@ class ExportViewModel
     @Inject
     constructor(
         private val vaultRepository: VaultRepository,
+        @Io private val io: CoroutineDispatcher,
     ) : ViewModel() {
         sealed interface UiEffect {
             data object ExportDone : UiEffect
@@ -30,31 +35,37 @@ class ExportViewModel
         private val _effects = Channel<UiEffect>(capacity = Channel.BUFFERED)
         val effects = _effects.receiveAsFlow()
 
+        private val chosenFile = MutableStateFlow<(() -> OutputStream?)?>(null)
+
+        /** True once the vault is open again and the chosen file waits for the person's yes. */
+        val asksToExport: Flow<Boolean> =
+            combine(chosenFile, vaultRepository.isUnlocked) { file, isOpen -> file != null && isOpen }
+
         /**
-         * Choosing a file leaves the app, which locks the vault. So this waits until it is open
-         * again: written before that, the file would be empty.
+         * Choosing a file leaves the app, which locks the vault. So this asks first, once it is open
+         * again: the one who unlocks it may not be the one who chose the file.
          */
-        fun exportPlaintext(openFile: () -> OutputStream?) {
-            viewModelScope.launch {
-                // Not for ever: a file of plain keys must not appear at an unlock hours later.
-                if (withTimeoutOrNull(MAX_WAIT_MS) { vaultRepository.awaitUnlocked() } == null) {
-                    _effects.send(UiEffect.Error("Nothing was exported, because Tessera stayed locked"))
-                    return@launch
-                }
-                runCatching {
-                    val outputStream = checkNotNull(openFile()) { "The file can't be opened" }
-                    val uris =
-                        vaultRepository.accounts.value
-                            .joinToString("\n") { OtpAuthUriExporter.build(it) }
-                    outputStream.use { it.write(uris.toByteArray(Charsets.UTF_8)) }
-                    _effects.send(UiEffect.ExportDone)
-                }.onFailure {
-                    _effects.send(UiEffect.Error("Export failed"))
-                }
-            }
+        fun chooseFile(openFile: () -> OutputStream?) {
+            chosenFile.value = openFile
         }
 
-        private companion object {
-            const val MAX_WAIT_MS = 120_000L
+        fun cancelExport() {
+            chosenFile.value = null
+        }
+
+        fun confirmExport() {
+            val openFile = chosenFile.value ?: return
+            chosenFile.value = null
+            val accounts = vaultRepository.accounts.value
+            viewModelScope.launch {
+                runCatching {
+                    val lines = accounts.joinToString("\n") { OtpAuthUriExporter.build(it) }
+                    withContext(io) {
+                        val file = checkNotNull(openFile()) { "The file can't be opened" }
+                        file.use { it.write(lines.toByteArray(Charsets.UTF_8)) }
+                    }
+                }.onSuccess { _effects.send(UiEffect.ExportDone) }
+                    .onFailure { _effects.send(UiEffect.Error("Nothing was exported. The file can't be written.")) }
+            }
         }
     }

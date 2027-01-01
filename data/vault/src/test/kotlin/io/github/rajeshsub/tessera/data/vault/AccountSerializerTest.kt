@@ -1,9 +1,12 @@
 package io.github.rajeshsub.tessera.data.vault
 
 import io.github.rajeshsub.tessera.core.model.Account
+import io.github.rajeshsub.tessera.core.model.AccountIcon
+import io.github.rajeshsub.tessera.core.model.BinStay
 import io.github.rajeshsub.tessera.core.model.OtpAlgorithm
 import io.github.rajeshsub.tessera.core.model.OtpType
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -74,5 +77,44 @@ class AccountSerializerTest {
     @Test fun nullIssuerPreserved() {
         val decoded = AccountSerializer.decode(AccountSerializer.encode(listOf(hotp)))
         assertEquals(null, decoded[0].issuer)
+    }
+
+    @Test fun iconGroupAndBinSurvive() {
+        val icons =
+            listOf(
+                AccountIcon.Automatic,
+                AccountIcon.Letters,
+                AccountIcon.Brand("GitHub"),
+                AccountIcon.Picture(byteArrayOf(1, 2, 3)),
+            )
+        val accounts =
+            icons.mapIndexed { i, icon ->
+                Account(
+                    id = "$i",
+                    type = OtpType.TOTP,
+                    label = "l",
+                    issuer = null,
+                    secret = ByteArray(20) { 1 },
+                    icon = icon,
+                    group = "Work",
+                    binStay = BinStay(7, 20_000),
+                )
+            }
+        assertEquals(accounts, AccountSerializer.decode(AccountSerializer.encode(accounts)))
+    }
+
+    /** What the first versions wrote, without the later fields. */
+    @Test fun olderVaultStillReads() {
+        val old = """[{"id":"a","type":"TOTP","label":"alice","secret":"JBSWY3DPEHPK3PXP"}]"""
+        val account = AccountSerializer.decode(old.toByteArray()).single()
+        assertEquals(AccountIcon.Automatic, account.icon)
+        assertNull(account.group)
+        assertNull(account.binStay)
+    }
+
+    @Test fun brokenPictureCostsThePictureAndNotTheAccount() {
+        val broken =
+            """[{"id":"a","type":"TOTP","label":"alice","secret":"JBSWY3DPEHPK3PXP","icon":{"picture":"%%"}}]"""
+        assertEquals(AccountIcon.Letters, AccountSerializer.decode(broken.toByteArray()).single().icon)
     }
 }

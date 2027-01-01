@@ -3,20 +3,22 @@ package io.github.rajeshsub.tessera.data.vault
 import io.github.rajeshsub.tessera.core.model.Account
 import io.github.rajeshsub.tessera.core.model.OtpAlgorithm
 import io.github.rajeshsub.tessera.core.model.OtpType
+import io.github.rajeshsub.tessera.core.model.names
 import io.github.rajeshsub.tessera.core.otp.Base32
 import java.net.URLEncoder
 
 object OtpAuthUriExporter {
     fun build(account: Account): String {
         val typeStr = if (account.type == OtpType.TOTP) "totp" else "hotp"
-        val rawLabel = account.issuer?.let { "$it:${account.label}" } ?: account.label
+        val (service, name) = account.names
+        val rawLabel = if (service.isEmpty()) name else "$service:$name"
         val encodedLabel = encode(rawLabel)
         val secret = Base32.encode(account.secret).trimEnd('=')
 
         return buildString {
             append("otpauth://").append(typeStr).append('/').append(encodedLabel)
             append("?secret=").append(secret)
-            account.issuer?.let { append("&issuer=").append(encode(it)) }
+            if (service.isNotEmpty()) append("&issuer=").append(encode(service))
             if (account.algorithm != OtpAlgorithm.SHA1) {
                 append("&algorithm=").append(account.algorithm.name)
             }

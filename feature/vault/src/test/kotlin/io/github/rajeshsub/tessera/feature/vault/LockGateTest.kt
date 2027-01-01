@@ -27,7 +27,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import io.github.rajeshsub.tessera.feature.vault.navigation.AccountList
-import io.github.rajeshsub.tessera.feature.vault.navigation.AddAccount
+import io.github.rajeshsub.tessera.feature.vault.navigation.TypeKey
 import io.github.rajeshsub.tessera.feature.vault.navigation.Unlock
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -65,9 +65,9 @@ class LockGateTest {
                         }) { Text("Unlock") }
                     }
                     composable<AccountList> {
-                        Button(onClick = { navController.navigate(AddAccount()) }) { Text("Codes") }
+                        Button(onClick = { navController.navigate(TypeKey) }) { Text("Codes") }
                     }
-                    composable<AddAccount> {
+                    composable<TypeKey> {
                         var typed by rememberSaveable { mutableStateOf("") }
                         TextField(typed, { typed = it })
                     }

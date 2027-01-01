@@ -1,0 +1,7 @@
+{
+  "name": "tessera-icons",
+  "private": true,
+  "type": "module",
+  "scripts": { "build": "node build.mjs" },
+  "devDependencies": { "simple-icons": "16.42.0" }
+}

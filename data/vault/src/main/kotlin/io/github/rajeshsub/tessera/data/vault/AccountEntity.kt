@@ -13,4 +13,15 @@ internal data class AccountEntity(
     val digits: Int = 6,
     val period: Int = 30,
     val counter: Long = 0L,
+    val icon: IconEntity? = null,
+    val group: String? = null,
+    val binDays: Int? = null,
+    val binCountedOn: Long? = null,
+)
+
+/** Letters when both are null. */
+@Serializable
+internal data class IconEntity(
+    val brand: String? = null,
+    val picture: String? = null,
 )

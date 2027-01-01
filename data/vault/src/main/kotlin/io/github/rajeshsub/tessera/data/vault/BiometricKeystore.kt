@@ -53,7 +53,7 @@ open class BiometricKeystore(
         }
     }
 
-    fun getDecryptCipher(): Cipher {
+    open fun getDecryptCipher(): Cipher {
         val data = encFile.readBytes()
         val ivLen = data[0].toInt() and 0xFF
         val iv = data.copyOfRange(1, 1 + ivLen)
@@ -63,7 +63,7 @@ open class BiometricKeystore(
         }
     }
 
-    fun saveEncryptedPassword(
+    open fun saveEncryptedPassword(
         cipher: Cipher,
         password: CharArray,
     ) {
@@ -79,7 +79,7 @@ open class BiometricKeystore(
         passwordBytes.fill(0)
     }
 
-    fun decryptPassword(cipher: Cipher): CharArray {
+    open fun decryptPassword(cipher: Cipher): CharArray {
         val data = encFile.readBytes()
         val ivLen = data[0].toInt() and 0xFF
         val ciphertext = data.copyOfRange(1 + ivLen, data.size)
@@ -87,7 +87,7 @@ open class BiometricKeystore(
         return PassphraseBytes.decode(plaintext).also { plaintext.fill(0) }
     }
 
-    fun deleteEnrollment() {
+    open fun deleteEnrollment() {
         runCatching {
             val ks = KeyStore.getInstance(PROVIDER).apply { load(null) }
             ks.deleteEntry(KEY_ALIAS)

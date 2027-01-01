@@ -5,31 +5,20 @@ import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -40,24 +29,28 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.hilt.navigation.compose.hiltViewModel
+import io.github.rajeshsub.tessera.feature.vault.ui.MainTab
+import io.github.rajeshsub.tessera.feature.vault.ui.TabScreen
+import io.github.rajeshsub.tessera.feature.vault.ui.ValueRow
+import io.github.rajeshsub.tessera.feature.vault.unlock.PassphraseField
 import javax.crypto.Cipher
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Suppress("LongMethod")
 @Composable
 fun SettingsScreen(
-    onBack: () -> Unit,
+    onOpenTab: (MainTab) -> Unit,
+    onOpenBin: () -> Unit,
     onExport: () -> Unit,
-    onBackupRestore: () -> Unit,
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val clipboardTimeout by viewModel.clipboardTimeout.collectAsState()
-    val sntpEnabled by viewModel.sntpEnabled.collectAsState()
     val biometricEnabled by viewModel.biometricEnabled.collectAsState()
     val enrollBusy by viewModel.enrollBusy.collectAsState()
     val snackbar = remember { SnackbarHostState() }
@@ -76,9 +69,9 @@ fun SettingsScreen(
                     }
                 }
                 is SettingsViewModel.UiEffect.BiometricEnrolled ->
-                    snackbar.showSnackbar("Biometric unlocking enabled")
+                    snackbar.showSnackbar("Your fingerprint unlocks Tessera now")
                 is SettingsViewModel.UiEffect.BiometricDisabled ->
-                    snackbar.showSnackbar("Biometric unlocking disabled")
+                    snackbar.showSnackbar("Only your passphrase unlocks Tessera now")
                 is SettingsViewModel.UiEffect.Error -> snackbar.showSnackbar(effect.message)
             }
         }
@@ -99,105 +92,55 @@ fun SettingsScreen(
         )
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Settings") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
-                    }
-                },
-            )
-        },
-        snackbarHost = { SnackbarHost(snackbar) },
-    ) { padding ->
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .padding(padding)
-                    .padding(horizontal = 16.dp)
-                    .verticalScroll(rememberScrollState()),
-        ) {
-            Spacer(Modifier.height(8.dp))
-            SettingHeader("Security")
-            SettingRow("Clipboard clear timeout: ${clipboardTimeout}s") {
-                Slider(
-                    value = clipboardTimeout.toFloat(),
-                    onValueChange = { viewModel.setClipboardTimeout(it.toInt()) },
-                    valueRange = 10f..120f,
-                    steps = 10,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            HorizontalDivider()
-            SwitchRow(
-                label = "Biometric unlock",
-                checked = biometricEnabled,
-                onCheckedChange = { enabled ->
-                    if (enabled) {
-                        showEnrollDialog = true
-                    } else {
-                        viewModel.disableBiometric()
-                    }
-                },
-            )
-            HorizontalDivider()
-            SettingHeader("Time")
-            SwitchRow(
-                label = "SNTP drift advisory",
-                checked = sntpEnabled,
-                onCheckedChange = viewModel::setSntpEnabled,
-            )
-            HorizontalDivider()
-            SettingHeader("Vault")
-            Button(
-                onClick = onBackupRestore,
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text("Backup / Restore") }
-            Spacer(Modifier.height(8.dp))
-            Button(
-                onClick = onExport,
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text("Export accounts") }
+    TabScreen(MainTab.SETTINGS, onOpenTab, snackbar) {
+        SwitchRow("Unlock with a fingerprint", "Your passphrase always works too.", biometricEnabled) { isOn ->
+            if (isOn) showEnrollDialog = true else viewModel.disableBiometric()
         }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        ClipboardRow(clipboardTimeout, viewModel::setClipboardTimeout)
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        ValueRow("Bin", "Accounts you removed", "Open", onOpenBin)
+        ValueRow("Move to another app", "Export the keys without a lock", "Open", onExport)
     }
 }
 
 @Composable
-private fun SettingHeader(title: String) {
-    Text(
-        title,
-        style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(vertical = 8.dp),
-    )
-}
-
-@Composable
-private fun SettingRow(
-    label: String,
-    content: @Composable () -> Unit,
+private fun ClipboardRow(
+    seconds: Int,
+    onChange: (Int) -> Unit,
 ) {
-    Column(modifier = Modifier.padding(vertical = 4.dp)) {
-        Text(label, style = MaterialTheme.typography.bodyMedium)
-        content()
+    Column(Modifier.padding(vertical = 14.dp)) {
+        Text("A copied code clears after $seconds seconds", style = MaterialTheme.typography.bodyLarge)
+        Slider(
+            seconds.toFloat(),
+            { onChange(it.toInt()) },
+            Modifier.fillMaxWidth().semantics { contentDescription = "Seconds until a copied code clears" },
+            valueRange = 10f..120f,
+            steps = 10,
+        )
     }
 }
 
 @Composable
 private fun SwitchRow(
     label: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
+    details: String,
+    isOn: Boolean,
+    onChange: (Boolean) -> Unit,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        Modifier.fillMaxWidth().toggleable(isOn, role = Role.Switch, onValueChange = onChange).heightIn(min = 72.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Column(Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                details,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        Switch(isOn, onCheckedChange = null)
     }
 }
 
@@ -211,20 +154,12 @@ private fun EnrollBiometricDialog(
 ) {
     AlertDialog(
         onDismissRequest = { if (!isBusy) onDismiss() },
-        title = { Text("Enable biometric unlock") },
+        title = { Text("Unlock with a fingerprint") },
         text = {
             Column {
-                Text("Enter your current passphrase to enable biometric unlock.")
+                Text("Type your passphrase once more to turn this on.")
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = password,
-                    onValueChange = onPasswordChange,
-                    label = { Text("Passphrase") },
-                    visualTransformation = PasswordVisualTransformation(),
-                    singleLine = true,
-                    enabled = !isBusy,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                PassphraseField("Passphrase", password, onPasswordChange, enabled = !isBusy)
                 if (isBusy) {
                     Spacer(Modifier.height(8.dp))
                     CircularProgressIndicator(modifier = Modifier.align(Alignment.CenterHorizontally))
@@ -235,7 +170,7 @@ private fun EnrollBiometricDialog(
             TextButton(
                 onClick = onConfirm,
                 enabled = password.isNotEmpty() && !isBusy,
-            ) { Text("Enable") }
+            ) { Text("Turn on") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss, enabled = !isBusy) { Text("Cancel") }
@@ -263,8 +198,8 @@ private fun showBiometricEnrollPrompt(
     val info =
         BiometricPrompt.PromptInfo
             .Builder()
-            .setTitle("Enroll biometric")
-            .setSubtitle("Authenticate to enable biometric unlock")
+            .setTitle("Use your fingerprint")
+            .setSubtitle("It will unlock Tessera from now on")
             .setNegativeButtonText("Cancel")
             .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
             .build()

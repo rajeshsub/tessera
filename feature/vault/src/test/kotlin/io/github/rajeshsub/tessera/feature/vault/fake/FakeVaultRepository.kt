@@ -1,9 +1,11 @@
 package io.github.rajeshsub.tessera.feature.vault.fake
 
 import io.github.rajeshsub.tessera.core.model.Account
+import io.github.rajeshsub.tessera.core.model.BinStay
 import io.github.rajeshsub.tessera.core.model.OtpType
 import io.github.rajeshsub.tessera.core.otp.HotpGenerator
-import io.github.rajeshsub.tessera.data.vault.ImportCount
+import io.github.rajeshsub.tessera.data.vault.AlreadyThere
+import io.github.rajeshsub.tessera.data.vault.ImportResult
 import io.github.rajeshsub.tessera.data.vault.UnlockResult
 import io.github.rajeshsub.tessera.data.vault.VaultRepository
 import kotlinx.coroutines.CompletableDeferred
@@ -70,10 +72,33 @@ class FakeVaultRepository : VaultRepository {
     /** Set to make every change fail, as when the vault locks or the phone is full. */
     var changeFailure: Exception? = null
 
-    override suspend fun addAccounts(accounts: List<Account>): ImportCount {
+    override suspend fun addAccounts(accounts: List<Account>): ImportResult {
         changeFailure?.let { throw it }
-        _accounts.value = _accounts.value + accounts
-        return ImportCount(added = accounts.size, alreadyThere = 0)
+        val before = _accounts.value
+        val there =
+            accounts.mapNotNull { added ->
+                before.find { it.secret.contentEquals(added.secret) }?.let { AlreadyThere(added, it) }
+            }
+        val new = accounts - there.map { it.account }.toSet()
+        _accounts.value = before + new
+        return ImportResult(added = new.size, alreadyThere = there)
+    }
+
+    private val _bin = MutableStateFlow<List<Account>>(emptyList())
+    override val bin: StateFlow<List<Account>> = _bin
+
+    override suspend fun moveToBin(id: String) {
+        changeFailure?.let { throw it }
+        val (binned, kept) = _accounts.value.partition { it.id == id }
+        _accounts.value = kept
+        _bin.value += binned.map { it.copy(binStay = BinStay(days = 0, countedOn = 0)) }
+    }
+
+    override suspend fun restoreFromBin(id: String) {
+        changeFailure?.let { throw it }
+        val (restored, kept) = _bin.value.partition { it.id == id }
+        _bin.value = kept
+        _accounts.value += restored.map { it.copy(binStay = null) }
     }
 
     override suspend fun addAccount(account: Account) {
@@ -89,6 +114,7 @@ class FakeVaultRepository : VaultRepository {
     override suspend fun deleteAccount(id: String) {
         changeFailure?.let { throw it }
         _accounts.value = _accounts.value.filter { it.id != id }
+        _bin.value = _bin.value.filter { it.id != id }
     }
 
     override suspend fun advanceHotpCounter(id: String): String {

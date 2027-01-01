@@ -12,4 +12,10 @@ class FakeCodeClipboard : CodeClipboard {
     ) {
         copies += code to clearAfterMs
     }
+
+    val forgotten = mutableListOf<String>()
+
+    override fun forget(text: String) {
+        forgotten += text
+    }
 }

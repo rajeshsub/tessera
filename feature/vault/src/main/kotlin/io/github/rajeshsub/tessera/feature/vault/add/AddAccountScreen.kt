@@ -1,219 +1,200 @@
 package io.github.rajeshsub.tessera.feature.vault.add
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.QrCode
-import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MenuAnchorType
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.hilt.navigation.compose.hiltViewModel
-import io.github.rajeshsub.tessera.core.model.OtpAlgorithm
-import io.github.rajeshsub.tessera.core.model.OtpType
+import androidx.compose.ui.unit.sp
+import io.github.rajeshsub.tessera.core.model.AccountIcon
+import io.github.rajeshsub.tessera.core.otp.Base32
+import io.github.rajeshsub.tessera.feature.vault.R
+import io.github.rajeshsub.tessera.feature.vault.icons.LocalBrandIcons
+import io.github.rajeshsub.tessera.feature.vault.theme.CodeFont
+import io.github.rajeshsub.tessera.feature.vault.ui.Field
+import io.github.rajeshsub.tessera.feature.vault.ui.GroupDialog
+import io.github.rajeshsub.tessera.feature.vault.ui.LiveCode
+import io.github.rajeshsub.tessera.feature.vault.ui.MoreOptions
+import io.github.rajeshsub.tessera.feature.vault.ui.Note
+import io.github.rajeshsub.tessera.feature.vault.ui.NoteKind
+import io.github.rajeshsub.tessera.feature.vault.ui.Remark
+import io.github.rajeshsub.tessera.feature.vault.ui.ScreenBar
+import io.github.rajeshsub.tessera.feature.vault.ui.SmallButton
+import io.github.rajeshsub.tessera.feature.vault.ui.SquareTile
+import io.github.rajeshsub.tessera.feature.vault.ui.TextAction
+import io.github.rajeshsub.tessera.feature.vault.ui.ValueRow
+import io.github.rajeshsub.tessera.feature.vault.ui.WideButton
+import io.github.rajeshsub.tessera.feature.vault.ui.groupsOf
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Suppress("LongMethod")
+/** After a scan: the account with its code, to check, name and save. */
 @Composable
-fun AddAccountScreen(
-    onBack: () -> Unit,
-    onQrScan: () -> Unit,
-    viewModel: AddAccountViewModel = hiltViewModel(),
+internal fun CheckAccountScreen(
+    onCancel: () -> Unit,
+    onSaved: () -> Unit,
+    onChooseIcon: () -> Unit,
+    viewModel: AddAccountViewModel,
+) = AddForm("Check and save", onCancel, onSaved, viewModel) { form, errors ->
+    val key = remember(form.key) { runCatching { Base32.decode(form.key) }.getOrDefault(ByteArray(0)) }
+    val name = form.service.ifBlank { form.account }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        SquareTile(name, form.icon, 104.dp)
+        LiveCode(key, form.settings, Modifier.padding(start = 18.dp, end = 14.dp))
+    }
+    FormColumn {
+        Text("If the site asks for a code now, type this one.", style = MaterialTheme.typography.bodyLarge)
+        IconHelp(name, form.icon, onChooseIcon)
+        NameFields(form, errors, viewModel)
+        GroupRow(form.group, viewModel)
+        MoreOptions(form.settings, viewModel::changeSettings, errors.settings)
+    }
+}
+
+@Composable
+internal fun TypeKeyScreen(
+    onCancel: () -> Unit,
+    onSaved: () -> Unit,
+    onChooseIcon: () -> Unit,
+    viewModel: AddAccountViewModel,
+) = AddForm("Type a key", onCancel, onSaved, viewModel) { form, errors ->
+    val clipboard = LocalClipboardManager.current
+    FormColumn {
+        NameFields(form, errors, viewModel)
+        Field(
+            "Key",
+            form.key,
+            viewModel::changeKey,
+            hint = "The site shows it under its QR code. Spaces and capitals don't matter.",
+            error = errors.key,
+            textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = CodeFont, fontSize = 18.sp),
+            // Keeps the keyboard from learning the key and from correcting it.
+            keyboardOptions =
+                KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Characters,
+                    autoCorrectEnabled = false,
+                    keyboardType = KeyboardType.Password,
+                ),
+            singleLine = false,
+            trailing = {
+                TextAction("Paste", { clipboard.getText()?.let { viewModel.pasteKey(it.text) } })
+            },
+        )
+        IconHelp(form.service, form.icon, onChooseIcon)
+        GroupRow(form.group, viewModel)
+        MoreOptions(form.settings, viewModel::changeSettings, errors.settings)
+    }
+}
+
+@Composable
+private fun AddForm(
+    title: String,
+    onCancel: () -> Unit,
+    onSaved: () -> Unit,
+    viewModel: AddAccountViewModel,
+    content: @Composable ColumnScope.(AddForm, AddErrors) -> Unit,
 ) {
     val form by viewModel.form.collectAsState()
-    val snackbar = remember { SnackbarHostState() }
+    val errors by viewModel.errors.collectAsState()
+    val isSaved by viewModel.isSaved.collectAsState()
+    LaunchedEffect(isSaved) { if (isSaved) onSaved() }
 
-    LaunchedEffect(Unit) {
-        viewModel.effects.collect { effect ->
-            when (effect) {
-                is AddAccountViewModel.UiEffect.Saved -> onBack()
-                is AddAccountViewModel.UiEffect.Error -> snackbar.showSnackbar(effect.message)
-            }
-        }
-    }
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Add Account") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
-                    }
-                },
-                actions = {
-                    IconButton(onClick = onQrScan) {
-                        Icon(Icons.Default.QrCode, "Scan QR")
-                    }
-                },
-            )
-        },
-        snackbarHost = { SnackbarHost(snackbar) },
-    ) { padding ->
+    Scaffold { padding ->
         Column(
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .padding(padding)
-                    .padding(horizontal = 16.dp)
-                    .verticalScroll(rememberScrollState()),
+            Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .consumeWindowInsets(padding)
+                .imePadding(),
         ) {
-            Spacer(Modifier.height(8.dp))
-            OutlinedTextField(
-                value = form.label,
-                onValueChange = viewModel::updateLabel,
-                label = { Text("Label *") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(8.dp))
-            OutlinedTextField(
-                value = form.issuer,
-                onValueChange = viewModel::updateIssuer,
-                label = { Text("Issuer") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(8.dp))
-            OutlinedTextField(
-                value = form.secret,
-                onValueChange = viewModel::updateSecret,
-                label = { Text("Secret (Base32) *") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(12.dp))
-            Text("Type")
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OtpType.entries.forEach { type ->
-                    RadioButton(
-                        selected = form.type == type,
-                        onClick = { viewModel.updateType(type) },
-                    )
-                    Text(type.name)
-                    Spacer(Modifier.padding(end = 16.dp))
-                }
+            ScreenBar(title, "Cancel", onCancel, icon = R.drawable.ic_close)
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) { content(form, errors) }
+            Column(Modifier.padding(20.dp, 8.dp, 20.dp, 20.dp)) {
+                errors.save?.let { Remark(it, Modifier.padding(bottom = 10.dp), isError = true) }
+                WideButton("Save account", viewModel::save)
             }
-            Spacer(Modifier.height(8.dp))
-            AlgorithmDropdown(
-                selected = form.algorithm,
-                onSelect = viewModel::updateAlgorithm,
-            )
-            Spacer(Modifier.height(8.dp))
-            OutlinedTextField(
-                value = form.digits.toString(),
-                onValueChange = { it.toIntOrNull()?.let(viewModel::updateDigits) },
-                label = { Text("Digits") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            if (form.type == OtpType.TOTP) {
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = form.period.toString(),
-                    onValueChange = { it.toIntOrNull()?.let(viewModel::updatePeriod) },
-                    label = { Text("Period (seconds)") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            if (form.type == OtpType.HOTP) {
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = form.counter.toString(),
-                    onValueChange = { it.toLongOrNull()?.let(viewModel::updateCounter) },
-                    label = { Text("Counter") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            Spacer(Modifier.height(16.dp))
-            OutlinedButton(
-                onClick = onQrScan,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Icon(
-                    Icons.Default.QrCode,
-                    contentDescription = null,
-                    modifier = Modifier.padding(end = 8.dp),
-                )
-                Text("Scan QR code")
-            }
-            Spacer(Modifier.height(8.dp))
-            Button(
-                onClick = viewModel::save,
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text("Save") }
-            Spacer(Modifier.height(16.dp))
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AlgorithmDropdown(
-    selected: OtpAlgorithm,
-    onSelect: (OtpAlgorithm) -> Unit,
+private fun FormColumn(content: @Composable ColumnScope.() -> Unit) =
+    Column(
+        Modifier.fillMaxWidth().padding(20.dp, 18.dp, 20.dp, 0.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
+        content = content,
+    )
+
+@Composable
+private fun NameFields(
+    form: AddForm,
+    errors: AddErrors,
+    viewModel: AddAccountViewModel,
 ) {
-    var expanded by remember { mutableStateOf(false) }
-    ExposedDropdownMenuBox(
-        expanded = expanded,
-        onExpandedChange = { expanded = it },
-    ) {
-        OutlinedTextField(
-            value = selected.name,
-            onValueChange = {},
-            readOnly = true,
-            label = { Text("Algorithm") },
-            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
-            modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth(),
+    Field("Service", form.service, viewModel::changeService, error = errors.service)
+    Field("Account (optional)", form.account, viewModel::changeAccount)
+}
+
+/** Says when no icon fits the name, and offers to choose one. */
+@Composable
+private fun IconHelp(
+    service: String,
+    icon: AccountIcon,
+    onChoose: () -> Unit,
+) {
+    val icons = LocalBrandIcons.current
+    // Only once it is known, so that the note doesn't flash by.
+    val hasNone by produceState(false, service, icon, icons) {
+        value = service.isNotBlank() && icon == AccountIcon.Automatic && icons?.brandFor(icon, service) == null
+    }
+    if (!hasNone) return
+    Note(NoteKind.PLAIN) {
+        Text("No icon found for \u201c${service.trim()}\u201d", style = MaterialTheme.typography.titleMedium)
+        Text("It shows letters. You can choose an icon now or later.", style = MaterialTheme.typography.bodyMedium)
+        SmallButton("Choose an icon", onChoose, Modifier.padding(top = 12.dp))
+    }
+}
+
+@Composable
+private fun GroupRow(
+    group: String?,
+    viewModel: AddAccountViewModel,
+) {
+    var isChoosing by rememberSaveable { mutableStateOf(false) }
+    val accounts by viewModel.accounts.collectAsState()
+    ValueRow("Group", group ?: "None", "Change", { isChoosing = true })
+    if (isChoosing) {
+        GroupDialog(
+            group,
+            groupsOf(accounts.map { it.group } + group),
+            onChoose = {
+                viewModel.changeGroup(it)
+                isChoosing = false
+            },
+            onDismiss = { isChoosing = false },
         )
-        ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            OtpAlgorithm.entries.forEach { alg ->
-                DropdownMenuItem(
-                    text = { Text(alg.name) },
-                    onClick = {
-                        onSelect(alg)
-                        expanded = false
-                    },
-                )
-            }
-        }
     }
 }

@@ -8,18 +8,35 @@ object Unlock
 @Serializable
 object AccountList
 
+/** Everything about one new account. Its screens share one view model, so that they show the same account. */
 @Serializable
-data class AddAccount(
-    val prefillUri: String = "",
-)
+object AddAccount
 
 @Serializable
 object QrScan
 
 @Serializable
-data class EditAccount(
+object TypeKey
+
+@Serializable
+object CheckAccount
+
+@Serializable
+object ChooseNewIcon
+
+@Serializable
+object ImportReportRoute
+
+@Serializable
+data class AccountDetails(
     val accountId: String,
 )
+
+@Serializable
+object ChooseAccountIcon
+
+@Serializable
+object Bin
 
 @Serializable
 object Settings

@@ -4,6 +4,8 @@ import io.github.rajeshsub.tessera.core.crypto.KdfParams
 import io.github.rajeshsub.tessera.core.crypto.VaultFormat
 import io.github.rajeshsub.tessera.core.crypto.VaultKdf
 import io.github.rajeshsub.tessera.core.model.Account
+import io.github.rajeshsub.tessera.core.model.AccountIcon
+import io.github.rajeshsub.tessera.core.model.BinStay
 import io.github.rajeshsub.tessera.core.model.OtpType
 import io.github.rajeshsub.tessera.core.model.problem
 import io.github.rajeshsub.tessera.core.otp.HotpGenerator
@@ -19,6 +21,7 @@ import timber.log.Timber
 import java.security.GeneralSecurityException
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.TimeUnit
 
 /**
  * Holds the open vault.
@@ -33,6 +36,9 @@ internal class VaultRepositoryImpl(
     private val storage: VaultStorage,
     private val kdfDerive: (CharArray, ByteArray, KdfParams) -> ByteArray = VaultKdf::derive,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val today: () -> Long = { TimeUnit.MILLISECONDS.toDays(System.currentTimeMillis()) },
+    /** Forgets what else was kept for the vault that a backup replaces, such as its passphrase. */
+    private val onReplaced: () -> Unit = {},
 ) : VaultRepository {
     private class Session(
         val key: ByteArray,
@@ -42,14 +48,17 @@ internal class VaultRepositoryImpl(
 
     private val work = Mutex()
     private val _accounts = MutableStateFlow<List<Account>>(emptyList())
+    private val _bin = MutableStateFlow<List<Account>>(emptyList())
     private val _isUnlocked = MutableStateFlow(false)
 
     override val accounts: StateFlow<List<Account>> = _accounts
+    override val bin: StateFlow<List<Account>> = _bin
     override val isUnlocked: StateFlow<Boolean> = _isUnlocked
     override val exists: Boolean get() = storage.exists()
 
-    // Both guarded by stateLock, together with what the two flows above say.
+    // Guarded by stateLock, together with what the flows above say.
     private val stateLock = Any()
+    private var everything = emptyList<Account>()
     private var session: Session? = null
     private var timesLocked = 0
 
@@ -93,13 +102,20 @@ internal class VaultRepositoryImpl(
                 Timber.w(it, "Key derivation failed")
                 return UnlockResult.FAILED
             }
-        val accounts =
+        val stored =
             runCatching { storage.readAndDecryptAccounts(key) }.getOrElse {
                 key.fill(0)
                 Timber.w(it, "Vault unlock failed")
                 val isWrongKey = it is GeneralSecurityException
                 return if (isWrongKey) UnlockResult.WRONG_PASSPHRASE else UnlockResult.UNREADABLE
             }
+        val day = today()
+        val accounts =
+            stored.map { it.copy(binStay = it.binStay?.on(day)) }.filterNot { (it.binStay?.days ?: 0) > BIN_DAYS }
+        if (accounts != stored) {
+            // If this fails, the day isn't counted.
+            runCatching { storage.saveAccounts(key, header.salt, header.params, accounts) }
+        }
         val opened = open(Session(key, header.salt, header.params), accounts, startedAt)
         Timber.d("Vault unlocked: %b, %d accounts", opened, accounts.size)
         return if (opened) UnlockResult.UNLOCKED else UnlockResult.LOCKED_MEANWHILE
@@ -126,18 +142,25 @@ internal class VaultRepositoryImpl(
             }
             session?.let { keysToWipe += it.key }
             session = opened
-            _accounts.value = accounts
+            show(accounts)
             _isUnlocked.value = true
             _awaitsBackupPassphrase.value = false
             true
         }
+
+    private fun show(accounts: List<Account>) {
+        val (binned, inUse) = accounts.partition { it.binStay != null }
+        everything = accounts
+        _accounts.value = inUse
+        _bin.value = binned
+    }
 
     override fun lock() {
         synchronized(stateLock) {
             timesLocked++
             session?.let { keysToWipe += it.key }
             session = null
-            _accounts.value = emptyList()
+            show(emptyList())
             _isUnlocked.value = false
         }
         wipeKeys()
@@ -149,19 +172,50 @@ internal class VaultRepositoryImpl(
         Timber.d("Account added: id=%s", account.id)
     }
 
-    override suspend fun addAccounts(accounts: List<Account>): ImportCount {
-        var added = 0
+    override suspend fun addAccounts(accounts: List<Account>): ImportResult {
+        var result = ImportResult(0, emptyList())
         change { existing ->
-            val known = existing.mapTo(mutableSetOf(), ::identityOf)
-            val (new, copies) = accounts.partition { known.add(identityOf(it)) }
-            added = new.size
+            val (inUse, binned) = existing.partition { it.binStay == null }
+            val known = inUse.associateByTo(mutableMapOf(), ::identityOf)
+            val alreadyThere = mutableListOf<AlreadyThere>()
+            val new = mutableListOf<Account>()
+            val inBin = binned.associateBy(::identityOf)
+            for (account in accounts) {
+                val identity = identityOf(account)
+                val same = known[identity]
+                if (same == null) {
+                    new += takeOutOfBin(account, inBin[identity])
+                    known[identity] = account
+                } else {
+                    alreadyThere += AlreadyThere(account, same)
+                }
+            }
+            result = ImportResult(new.size, alreadyThere)
             // The higher counter is the later one, and a site refuses codes from an earlier one.
-            val counters = copies.groupBy(::identityOf).mapValues { (_, same) -> same.maxOf { it.counter } }
-            (existing + new).map { it.copy(counter = maxOf(it.counter, counters[identityOf(it)] ?: 0)) }
+            val counters =
+                (existing + accounts).groupBy(::identityOf).mapValues { (_, same) ->
+                    same.maxOf { it.counter }
+                }
+            val stillBinned = binned.filter { identityOf(it) !in known }
+            (inUse + new).map { it.copy(counter = counters.getValue(identityOf(it))) } + stillBinned
         }
-        Timber.d("Accounts imported: %d of %d", added, accounts.size)
-        return ImportCount(added = added, alreadyThere = accounts.size - added)
+        Timber.d("Accounts imported: %d of %d", result.added, accounts.size)
+        return result
     }
+
+    /** One that is added again comes out of the bin with the icon and the group it had. */
+    private fun takeOutOfBin(
+        added: Account,
+        binned: Account?,
+    ): Account =
+        if (binned == null) {
+            added
+        } else {
+            added.copy(
+                icon = added.icon.takeUnless { it == AccountIcon.Automatic } ?: binned.icon,
+                group = added.group ?: binned.group,
+            )
+        }
 
     override suspend fun replaceWithBackup(backup: ByteArray): Boolean =
         exclusively {
@@ -169,12 +223,24 @@ internal class VaultRepositoryImpl(
                 val isVault = runCatching { requireSane(VaultFormat.decode(backup).header.params) }.isSuccess
                 if (isVault) {
                     storage.replaceWith(backup)
+                    onReplaced()
                     _awaitsBackupPassphrase.value = true
                     lock()
                 }
                 isVault
             }
         }
+
+    override suspend fun moveToBin(id: String) {
+        val stay = BinStay(days = 0, countedOn = today())
+        change { list -> list.map { if (it.id == id) it.copy(binStay = stay) else it } }
+        Timber.d("Account moved to the bin: id=%s", id)
+    }
+
+    override suspend fun restoreFromBin(id: String) {
+        change { list -> list.map { if (it.id == id) it.copy(binStay = null) else it } }
+        Timber.d("Account restored: id=%s", id)
+    }
 
     override suspend fun updateAccount(account: Account) {
         change { list -> list.map { if (it.id == account.id) account else it } }
@@ -201,22 +267,24 @@ internal class VaultRepositoryImpl(
 
     /**
      * Saves what [edit] makes of the accounts, then shows it. An account that can't make codes is
-     * refused, unless it was in the vault already.
+     * refused, unless it was in the vault already. Such a one can still be renamed and removed.
      */
     private suspend fun change(edit: (List<Account>) -> List<Account>): List<Account> =
         exclusively {
-            val (current, before) = synchronized(stateLock) { session to _accounts.value }
+            val (current, before) = synchronized(stateLock) { session to everything }
             if (current == null) throw VaultLockedException()
             val after = edit(before)
+            val known = before.associateBy { it.id }
             (after - before.toSet()).forEach { account ->
-                require(account.problem() == null) { "Account can't make codes: ${account.problem()}" }
+                val isAsBefore = known[account.id]?.let { identityOf(it) == identityOf(account) } ?: false
+                require(isAsBefore || account.problem() == null) { "Account can't make codes: ${account.problem()}" }
             }
             // Once started, the write and what is shown go together. A write that reached the disk but
             // not the memory would be undone by the next one.
             withContext(NonCancellable + ioDispatcher) {
                 storage.saveAccounts(current.key, current.salt, current.params, after)
                 synchronized(stateLock) {
-                    if (session === current) _accounts.value = after
+                    if (session === current) show(after)
                 }
             }
             after
@@ -248,13 +316,12 @@ internal class VaultRepositoryImpl(
         const val MAX_KDF_LANES = 16
     }
 
+    /** What decides which codes an account makes. Its names don't: they can be changed here and not elsewhere. */
     private data class Identity(
-        val issuer: String?,
-        val label: String,
         val secret: List<Byte>,
         val rest: List<Any>,
     )
 
     private fun identityOf(account: Account) =
-        with(account) { Identity(issuer, label, secret.asList(), listOf(type, algorithm, digits, period)) }
+        with(account) { Identity(secret.asList(), listOf(type, algorithm, digits, period)) }
 }

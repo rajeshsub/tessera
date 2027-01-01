@@ -28,7 +28,7 @@ class OtpAuthUriTest {
                 "?secret=JBSWY3DPEHPK3PXP&issuer=Example&algorithm=SHA256&digits=8&period=60"
         val p = OtpAuthUri.parse(uri)!!
         assertEquals(OtpType.TOTP, p.type)
-        assertEquals("Example:alice@example.com", p.label)
+        assertEquals("alice@example.com", p.label)
         assertEquals("Example", p.issuer)
         assertEquals(OtpAlgorithm.SHA256, p.algorithm)
         assertEquals(8, p.digits)
@@ -42,9 +42,9 @@ class OtpAuthUriTest {
     }
 
     @Test fun parseIssuerPrefix() {
-        // Label may be "Issuer:account" -- issuer extracted from prefix if not in query param
+        // Label may be "Issuer:account"
         val p = OtpAuthUri.parse("otpauth://totp/Acme%3Ajane?secret=JBSWY3DPEHPK3PXP")!!
-        assertEquals("Acme:jane", p.label)
+        assertEquals("jane", p.label)
         assertEquals("Acme", p.issuer)
     }
 

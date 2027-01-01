@@ -26,6 +26,9 @@ interface CodeClipboard {
         code: String,
         clearAfterMs: Long,
     )
+
+    /** Takes [text] off the clipboard, unless something else was copied since. */
+    fun forget(text: String)
 }
 
 /** Clears in the app's own scope, because the screen that copied is gone once the app is locked. */
@@ -55,6 +58,11 @@ class SystemCodeClipboard
                     delay(clearAfterMs)
                     clear()
                 }
+        }
+
+        override fun forget(text: String) {
+            val copied = clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
+            if (copied?.text?.toString() == text) clipboard.clearPrimaryClip()
         }
 
         // Android shows the clipboard's label only to the app in front. In front, something copied

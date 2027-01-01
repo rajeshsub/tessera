@@ -1,7 +1,9 @@
 package io.github.rajeshsub.tessera.feature.vault.settings
 
+import io.github.rajeshsub.tessera.feature.vault.fake.FakeBiometricKeystore
 import io.github.rajeshsub.tessera.feature.vault.fake.FakePrefsRepository
 import io.github.rajeshsub.tessera.feature.vault.fake.FakeVaultRepository
+import io.github.rajeshsub.tessera.feature.vault.fake.passphraseDue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
@@ -12,6 +14,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
@@ -31,12 +34,27 @@ class SettingsViewModelTest {
         Dispatchers.resetMain()
     }
 
-    private fun makeVm() =
-        SettingsViewModel(
-            prefsRepository = prefs,
-            biometricKeystore = FakeBiometricKeystore(),
-            vaultRepository = vault,
-        )
+    private fun makeVm(keystore: FakeBiometricKeystore = FakeBiometricKeystore()) =
+        SettingsViewModel(prefs, keystore, vault, passphraseDue())
+
+    /** The unlock screen turns it off by itself when the phone has thrown the key away. */
+    @Test fun switchShowsWhetherTheFingerprintReallyWorks() =
+        runTest {
+            vault.unlock(charArrayOf('p'))
+            val keystore = FakeBiometricKeystore()
+            val vm = makeVm(keystore)
+            backgroundScope.launch { vm.biometricEnabled.collect {} }
+            vm.finishBiometricEnrollment(keystore.getDecryptCipher(), charArrayOf('p'))
+            dispatcher.scheduler.advanceUntilIdle()
+            assertTrue(vm.biometricEnabled.value)
+
+            vault.lock()
+            dispatcher.scheduler.advanceUntilIdle()
+            keystore.deleteEnrollment()
+            vault.unlock(charArrayOf('p'))
+            dispatcher.scheduler.advanceUntilIdle()
+            assertFalse(vm.biometricEnabled.value)
+        }
 
     @Test fun defaultClipboardTimeoutIs30() =
         runTest {
@@ -52,22 +70,6 @@ class SettingsViewModelTest {
             vm.setClipboardTimeout(60)
             dispatcher.scheduler.advanceUntilIdle()
             assertEquals(60, vm.clipboardTimeout.value)
-        }
-
-    @Test fun sntpEnabledDefaultFalse() =
-        runTest {
-            val vm = makeVm()
-            dispatcher.scheduler.advanceUntilIdle()
-            assertFalse(vm.sntpEnabled.value)
-        }
-
-    @Test fun setSntpEnabledUpdatesPrefs() =
-        runTest {
-            val vm = makeVm()
-            backgroundScope.launch { vm.sntpEnabled.collect {} }
-            vm.setSntpEnabled(true)
-            dispatcher.scheduler.advanceUntilIdle()
-            assert(vm.sntpEnabled.value)
         }
 
     @Test fun defaultThemeIsSystem() =
@@ -97,13 +99,4 @@ class SettingsViewModelTest {
             assert(effects.any { it is SettingsViewModel.UiEffect.Error })
             assertFalse(vm.enrollBusy.value)
         }
-}
-
-private class FakeBiometricKeystore :
-    io.github.rajeshsub.tessera.data.vault.BiometricKeystore(
-        java.io.File(System.getProperty("java.io.tmpdir"), "fake_biometric_settings_test.enc"),
-    ) {
-    override fun isEnrolled() = false
-
-    override fun isKeyAvailable() = false
 }
